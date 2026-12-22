@@ -21,9 +21,11 @@ if (isProduction) {
   app.use(helmet())
 }
 
+// A app móvel consulta a presença a cada 5 s (180 pedidos em 15 min) e vários telemóveis podem partilhar
+// o mesmo IP. Login e inscrições têm limites próprios, mais apertados.
 const globalApiLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 300
+  max: 1000
 })
 
 // origin: true reflecte o Origin do pedido (necessário com credentials: true; * não é permitido).

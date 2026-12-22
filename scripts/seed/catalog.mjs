@@ -1,7 +1,8 @@
 import { Beach, BeachLocation, Waste, WasteType } from "../../models/db.config.js"
 import { IDS } from "./ids.mjs"
 
-export async function seedCatalog() {
+/** Praias e resíduos. `organizer2Id` permite usar o catálogo sem a segunda conta de organizador. */
+export async function seedCatalog({ organizer2Id = IDS.users.organizer2 } = {}) {
   const now = new Date()
 
   await BeachLocation.bulkCreate([
@@ -56,7 +57,7 @@ export async function seedCatalog() {
     {
       id: IDS.beaches.praiaEspinho,
       beachLocationId: IDS.beachLocations.espinho,
-      createdByUserId: IDS.users.organizer2,
+      createdByUserId: organizer2Id,
       name: "Praia de Espinho",
       latitude: 41.015838,
       longitude: -8.645921,

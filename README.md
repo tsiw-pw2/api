@@ -89,6 +89,18 @@ pnpm run db:seed
 
 Este comando apaga todos os dados das tabelas da aplicação e repõe um conjunto de **pitch** credível: ~22 utilizadores, 6 praias, 9 resíduos, 7 campanhas (todos os estados), ~40 inscrições, 10 comentários (só na campanha concluída) e ~18 recolhas com datas históricas para o dashboard.
 
+Para testar a partir do zero: **apaga tudo** e deixa uma conta por cargo (`admin@demo.pt`, `organizador@demo.pt`, `voluntario@demo.pt`), as praias e os resíduos, sem campanhas:
+
+```bash
+pnpm run db:reset-test
+```
+
+Para pôr as campanhas de demonstração com datas actuais **sem apagar dados** (ex.: no dia da apresentação):
+
+```bash
+pnpm run db:refresh-dates
+```
+
 **Roteiro rápido de demo:**
 
 1. Homepage (sem login) — mapa com campanhas activas
