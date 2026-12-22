@@ -22,6 +22,8 @@ dotenv.config({ path: path.join(__dirname, "..", ".env"), quiet: true })
 
 const PROTECTED_DATABASE = "limpeza_praias"
 const CREATED_DAYS_BEFORE = 30
+// Posição do comentário que só o organizador e o administrador veem.
+const HIDDEN_COMMENT = 2
 
 async function main() {
   if ((process.env.DB_NAME ?? "").trim().toLowerCase() === PROTECTED_DATABASE) {
@@ -176,17 +178,19 @@ async function addCampaigns({ Beach, Campaign, CampaignBeach, Comment, Registrat
     for (let i = 0; i < (c.comments ?? 0); i++) {
       const postedAt = new Date(addDaysAsDate(today, (c.end ?? c.start) + 1).getTime() + i * 45 * 60 * 1000)
       rows.comments.push({
-        campaignId: c.id, userId: volunteer(i + 1), body: TEST_COMMENTS[i % TEST_COMMENTS.length],
-        isVisible: i !== 2, createdAt: postedAt, updatedAt: postedAt
+        campaignId: c.id, userId: volunteer(i + 1), isVisible: i !== HIDDEN_COMMENT,
+        body: i === HIDDEN_COMMENT ? "Comentário oculto pelo organizador." : TEST_COMMENTS[i % TEST_COMMENTS.length], createdAt: postedAt, updatedAt: postedAt
       })
     }
   }
 
-  await Campaign.bulkCreate(rows.campaigns, { transaction })
-  await CampaignBeach.bulkCreate(rows.beaches, { transaction })
-  await Registration.bulkCreate(rows.registrations, { transaction })
-  await WasteCollection.bulkCreate(rows.collections, { transaction })
-  await Comment.bulkCreate(rows.comments, { transaction })
+  // Nos modelos, o Sequelize preenche a data pelo atributo `created_at`; sem ele, ficava a de hoje.
+  const dated = (items) => items.map((item) => ({ ...item, created_at: item.createdAt }))
+  await Campaign.bulkCreate(dated(rows.campaigns), { transaction })
+  await CampaignBeach.bulkCreate(dated(rows.beaches), { transaction })
+  await Registration.bulkCreate(dated(rows.registrations), { transaction })
+  await WasteCollection.bulkCreate(dated(rows.collections), { transaction })
+  await Comment.bulkCreate(dated(rows.comments), { transaction })
 }
 
 function printSummary() {

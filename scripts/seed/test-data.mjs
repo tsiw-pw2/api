@@ -147,7 +147,7 @@ export const TEST_CAMPAIGNS = [...SCENARIOS, ...HISTORY].map((c, i) => ({ id: te
 export const TEST_COMMENTS = [
   "Boa organização no ponto de encontro. Em duas horas limpámos toda a zona do passadiço.",
   "Encontrámos muitas tampas junto às dunas. Vale a pena repetir na primavera.",
-  "Comentário oculto pelo organizador.",
+  "Os contentores do parque ficaram cheios. Da próxima vez convém pedir mais um.",
   "Havia sacos e luvas para toda a gente.",
   "Gostei de ver famílias a participar.",
   "Sugiro começar mais cedo, antes da maré alta."
