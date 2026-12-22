@@ -44,9 +44,9 @@ async function assertCanPostComment(campaignId, userId) {
   return campaign
 }
 
-// Listar comentários visíveis para participantes; admin vê também os ocultos (moderação).
+// Listar comentários visíveis para participantes; organizador e admin vêem também os ocultos (moderação).
 async function listCommentsForCampaign(campaignId, actorId, pagination) {
-  const campaign = await Campaign.findByPk(campaignId, { attributes: ["id", "status"] })
+  const campaign = await Campaign.findByPk(campaignId, { attributes: ["id", "status", "organizerId"] })
   if (!campaign) {
     throw notFoundError("Campaign", campaignId)
   }
@@ -58,8 +58,8 @@ async function listCommentsForCampaign(campaignId, actorId, pagination) {
 
   const user = await User.findByPk(actorId, { attributes: ["isAdmin"] })
   const where = { campaignId }
-  // Participantes vêem só comentários visíveis; admin vê também os ocultos (moderação).
-  if (!user?.isAdmin) {
+  // Participantes vêem só comentários visíveis; quem modera (organizador e admin) vê também os ocultos.
+  if (!user?.isAdmin && campaign.organizerId !== actorId) {
     where.isVisible = true
   }
 

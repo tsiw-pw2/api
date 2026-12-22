@@ -289,6 +289,10 @@ async function updateProfile(userId, body, uploadedFile = null) {
     user.phone = parsePhoneField(body.phone)
   }
 
+  if (body.birthDate !== undefined) {
+    user.birthDate = parseProfileBirthDateField(body.birthDate, { allowEmpty: true })
+  }
+
   if (body.receiveEmailNotifications !== undefined) {
     user.receiveEmailNotifications = Boolean(body.receiveEmailNotifications)
   }
