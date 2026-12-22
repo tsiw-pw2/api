@@ -1,12 +1,12 @@
 import bcrypt from "bcryptjs"
+import { hasImageSignature } from "../utils/image-upload.js"
 import crypto from "node:crypto"
-import multer from "multer"
 import { Op } from "sequelize"
 import { sequelize, User, Registration, RefreshToken, OrganizerRequest, Campaign, CampaignBeach, Beach, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { attachAuthSession, buildSessionTokenResource, bumpUserTokenVersion, sessionResourceLinks, signAccessToken } from "../utils/auth.js"
 import { notifyPasswordChanged, notifyWelcome } from "../services/email/transactional.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { campaignStatusKey, computeWasteImpactTotals, hasCampaignStarted, parsePhoneField, parseProfileBirthDateField, toIsoDateOnly } from "../utils/domain.utils.js"
+import { campaignStatusKey, computeWasteImpactTotals, hasCampaignStarted, parsePhoneField, parseProfileBirthDateField, toIsoDateOnly, BCRYPT_ROUNDS } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, SESSIONS_BASE, USERS_BASE, USERS_ME_PATH, listResponse, parsePaginationQuery, userSubResourcePath, withCampaignResourceLinks, withEmbeddedCampaignLinks, withMeResourceLinks, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
 import { adminUserItemActions } from "../utils/hypermedia.permissions.js"
 import { deleteCloudinaryAvatar, isCloudinaryAvatarUrlForUser, isStoredCloudinaryAvatarUrl, uploadAvatarBuffer } from "../services/cloudinaryAvatar.service.js"
@@ -20,38 +20,7 @@ async function removeStoredAvatarAsset(userId, avatarUrl) {
   await deleteCloudinaryAvatar(userId)
 }
 
-// Validar a assinatura do ficheiro (assinatura do ficheiro); não confiar só no mimetype do cliente.
-function isAllowedAvatarImageMagic(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 3) {
-    return false
-  }
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return true
-  }
-  if (
-    buf.length >= 8 &&
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47 &&
-    buf[4] === 0x0d &&
-    buf[5] === 0x0a &&
-    buf[6] === 0x1a &&
-    buf[7] === 0x0a
-  ) {
-    return true
-  }
-  if (
-    buf.length >= 12 &&
-    buf.toString("ascii", 0, 4) === "RIFF" &&
-    buf.toString("ascii", 8, 12) === "WEBP"
-  ) {
-    return true
-  }
-  return false
-}
 const MAX_BLOCK_REASON_LENGTH = 2000
-const BCRYPT_ROUNDS = 10
 // Filtros da listagem de contas: um administrador que também organiza conta só como administrador.
 const USER_GROUPS = {
   volunteer: { isAdmin: false, isOrganizer: false },
@@ -157,16 +126,6 @@ export const createUser = async (req, res, next) => {
   }
 }
 
-// Configuração multer em memória (limite 2 MB; tipos jpeg/png/webp).
-export const avatarUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 },
-  fileFilter(_req, file, cb) {
-    const ok = ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)
-    cb(ok ? null : validationError(["Invalid avatar file type"]), ok)
-  }
-})
-
 export async function prepareAvatarUpload(req, res, next) {
   try {
     const user = await User.findByPk(req.user.sub, { attributes: ["id", "avatarUrl"] })
@@ -189,6 +148,9 @@ function toProfileDto(user) {
     phone: user.phone ?? null,
     avatarUrl: user.avatarUrl ?? null,
     birthDate: toIsoDateOnly(user.birthDate),
+    entityName: user.entityName ?? null,
+    entityMunicipality: user.entityMunicipality ?? null,
+    entityEmail: user.entityEmail ?? null,
     role: resolveUserRoleKey(user),
     isAdmin: user.isAdmin,
     isOrganizer: user.isOrganizer,
@@ -252,8 +214,7 @@ async function validateAndApplyUploadedAvatarFile(userId, user, file) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     throw validationError(["Invalid avatar file"])
   }
-  const head = buffer.subarray(0, Math.min(buffer.length, 16))
-  if (!isAllowedAvatarImageMagic(head)) {
+  if (!hasImageSignature(buffer)) {
     throw validationError(["Invalid avatar file"])
   }
   if (!isCloudinaryConfigured()) {
@@ -267,6 +228,21 @@ async function validateAndApplyUploadedAvatarFile(userId, user, file) {
     user.avatarUrl = result.secure_url
   } catch {
     throw validationError(["Invalid avatar file"])
+  }
+}
+
+const ENTITY_LIMITS = { entityName: 150, entityMunicipality: 128, entityEmail: 255 }
+
+// Dados do grupo ou entidade; texto vazio apaga. Só fazem sentido em quem organiza.
+function applyEntityFields(user, body) {
+  for (const [field, max] of Object.entries(ENTITY_LIMITS)) {
+    if (body[field] === undefined) continue
+    if (!user.isOrganizer && !user.isAdmin) throw createError(403, "Forbidden")
+    const value = typeof body[field] === "string" ? body[field].trim() : body[field] === null ? "" : null
+    if (value === null || value.length > max || (field === "entityEmail" && value && !isNonEmptyEmail(value))) {
+      throw validationError({ [field]: ["Invalid value"] })
+    }
+    user[field] = value || null
   }
 }
 
@@ -309,6 +285,8 @@ async function updateProfile(userId, body, uploadedFile = null) {
   if (body.birthDate !== undefined) {
     user.birthDate = parseProfileBirthDateField(body.birthDate, { allowEmpty: true })
   }
+
+  applyEntityFields(user, body)
 
   if (body.receiveEmailNotifications !== undefined) {
     user.receiveEmailNotifications = Boolean(body.receiveEmailNotifications)
@@ -617,6 +595,9 @@ export const deleteMe = async (req, res, next) => {
         phone: null,
         birthDate: null,
         avatarUrl: null,
+        entityName: null,
+        entityMunicipality: null,
+        entityEmail: null,
         blockedReason: null,
         passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), BCRYPT_ROUNDS),
         isAdmin: false,

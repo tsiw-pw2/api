@@ -533,7 +533,7 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
 
   const campaign = await Campaign.findByPk(campaignId, {
     include: [
-      { model: User, as: "organizer", attributes: ["id", "name", "email", "phone"] },
+      { model: User, as: "organizer", attributes: ["id", "name", "email", "phone", "entityName", "entityEmail"] },
       {
         model: Beach,
         as: "beaches",
@@ -650,6 +650,8 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     ? {
         id: campaign.organizer.id,
         name: campaign.organizer.name,
+        entityName: campaign.organizer.entityName ?? null,
+        entityEmail: campaign.organizer.entityEmail ?? null,
         phone: campaign.organizer.phone?.trim() || null,
         ...(canSeeOrganizerContact ? { email: campaign.organizer.email } : {})
       }
@@ -979,7 +981,7 @@ export const getPublicCampaignHandler = async (req, res, next) => {
       vacancies: data.vacancies,
       registrationsCount: data.metrics.registrationsCount,
       hasStarted: data.hasStarted,
-      organizerName: data.organizer?.name ?? null,
+      organizerName: data.organizer?.entityName ?? data.organizer?.name ?? null,
       beaches: data.beaches
     })
   } catch (error) {

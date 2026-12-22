@@ -21,7 +21,10 @@ const COLUMNS = [
   { table: "campanha", column: "vagas", definition: "INT UNSIGNED NULL AFTER estado" },
   { table: "campanha", column: "hora_fim", definition: "TIME NULL AFTER hora_encontro" },
   { table: "campanha", column: "o_que_levar", definition: "VARCHAR(255) NULL" },
-  { table: "utilizador", column: "eliminada_em", definition: "DATETIME NULL" }
+  { table: "utilizador", column: "eliminada_em", definition: "DATETIME NULL" },
+  { table: "utilizador", column: "entidade_nome", definition: "VARCHAR(150) NULL" },
+  { table: "utilizador", column: "entidade_concelho", definition: "VARCHAR(128) NULL" },
+  { table: "utilizador", column: "entidade_email", definition: "VARCHAR(255) NULL" }
 ]
 
 // Junta os tipos em falta. Os que já existem ficam como estão, mesmo renomeados ou eliminados na web.

@@ -114,7 +114,13 @@ export const decideOrganizerRequest = async (req, res, next) => {
         throw createError({ status: 409, description: "Este pedido já teve resposta.", errors: { code: ["request_decided"] } })
       }
       const user = await User.findByPk(row.userId, { transaction, lock: transaction.LOCK.UPDATE })
-      if (status === 1 && !user.isAdmin && !user.isOrganizer) await user.update({ isOrganizer: true }, { transaction })
+      if (status === 1 && !user.isAdmin && !user.isOrganizer) {
+        await user.update({
+          isOrganizer: true,
+          entityName: user.entityName ?? row.groupName,
+          entityMunicipality: user.entityMunicipality ?? row.municipality
+        }, { transaction })
+      }
       await row.update({ status, decidedByUserId: req.user.sub, decidedAt: new Date() }, { transaction })
       return { row, user }
     })

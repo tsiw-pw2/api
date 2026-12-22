@@ -4,6 +4,9 @@ import { createError, isUuidParam, notFoundError, validationError } from "./erro
 
 // --- Distritos: códigos estáveis na API vs. rótulos guardados em localizacao_praia ---
 
+// Custo do hash das palavras-passe.
+export const BCRYPT_ROUNDS = 10
+
 // Usar códigos estáveis na API; os nomes correspondem ao texto guardado em BeachLocation
 export const DISTRICT_CODE_TO_LABEL = {
   viana_do_castelo: "Viana do Castelo",
@@ -512,6 +515,26 @@ export function hasCampaignStarted(campaign, now = new Date()) {
   return LISBON_DATE_TIME.format(now) >= `${date} ${time}:00`
 }
 
+// Janela em que alguém pode confirmar a própria presença: de 30 minutos antes até à hora de fim, em cada dia da campanha.
+export function isWithinCheckInHours(campaign, now = new Date()) {
+  const [today, time] = LISBON_DATE_TIME.format(now).split(" ")
+  if (today < toIsoDateOnly(campaign.startDate) || today > toIsoDateOnly(campaign.endDate)) return false
+  const [hours, minutes] = (String(campaign.meetingTime ?? "").slice(0, 5) || "00:00").split(":").map(Number)
+  const opens = Math.max(hours * 60 + minutes - 30, 0)
+  const [nowHours, nowMinutes] = time.split(":").map(Number)
+  const closes = campaign.endTime ? String(campaign.endTime).slice(0, 5) : "23:59"
+  return nowHours * 60 + nowMinutes >= opens && time.slice(0, 5) <= closes
+}
+
+// Distância em linha reta (haversine).
+export function distanceInMeters(a, b) {
+  const rad = (degrees) => (Number(degrees) * Math.PI) / 180
+  const dLat = rad(b.latitude) - rad(a.latitude)
+  const dLon = rad(b.longitude) - rad(a.longitude)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLon / 2) ** 2
+  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)))
+}
+
 // Inscrições que ocupam vaga: pendentes (0) e confirmadas (1). As canceladas libertam o lugar.
 export function countOccupiedVacancies(campaignId, transaction) {
   return Registration.count({
@@ -625,7 +648,7 @@ async function campaignForActorAccess(actorUserId, campaignId) {
 }
 
 // Verificar se o utilizador autenticado é organizador da campanha ou administrador.
-async function actorHasCampaignManagementPrivilege(actorUserId, campaign) {
+export async function actorHasCampaignManagementPrivilege(actorUserId, campaign) {
   if (campaign.organizerId === actorUserId) {
     return true
   }

@@ -14,9 +14,9 @@ import {
   getUserRegistrations,
   getUserOrganizedCampaigns,
   patchUserById,
-  prepareAvatarUpload,
-  avatarUpload
+  prepareAvatarUpload
 } from "../controllers/users.controller.js"
+import { imageUpload } from "../utils/image-upload.js"
 import { verifyToken, requireRole } from "../middlewares/auth.middlewares.js"
 
 const router = express.Router()
@@ -49,7 +49,7 @@ router.patch(
   "/me/avatar",
   verifyToken,
   prepareAvatarUpload,
-  avatarUpload.single("avatar"),
+  imageUpload.single("avatar"),
   patchMeAvatar
 )
 router.patch("/me", verifyToken, patchMe)

@@ -43,6 +43,22 @@ User.init(
       allowNull: true,
       field: "telefone"
     },
+    // Dados públicos do grupo ou entidade de quem organiza.
+    entityName: {
+      type: DataTypes.STRING(150),
+      allowNull: true,
+      field: "entidade_nome"
+    },
+    entityMunicipality: {
+      type: DataTypes.STRING(128),
+      allowNull: true,
+      field: "entidade_concelho"
+    },
+    entityEmail: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      field: "entidade_email"
+    },
     isAdmin: {
       type: DataTypes.BOOLEAN,
       allowNull: false,

@@ -213,3 +213,12 @@ export function passwordChangedEmail({ userName, securityUrl }) {
   })
   return { text, html }
 }
+
+export function passwordResetEmail({ userName, code }) {
+  const intro = `Olá ${userName}, usa este código na app para criares uma palavra-passe nova. É válido durante 1 hora.`
+  const outro = "Se não pediste isto, ignora este email. A tua palavra-passe continua igual."
+  return {
+    text: [intro, "", code, "", outro].join("\n"),
+    html: buildTransactionalEmail({ title: "Mudar a palavra-passe", intro, details: [{ label: "Código", value: code }], outro })
+  }
+}

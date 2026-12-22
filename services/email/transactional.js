@@ -3,6 +3,7 @@ import { campaignDetailUrl, clientBaseUrl, sendEmailSafe } from "./index.js"
 import {
   organizerNewRegistrationEmail,
   passwordChangedEmail,
+  passwordResetEmail,
   registrationCancelledEmail,
   registrationConfirmedEmail,
   welcomeEmail
@@ -80,6 +81,12 @@ export async function notifyWelcome({ userId, userName }) {
   const { text, html } = welcomeEmail({ userName, profileUrl, homeUrl: clientBaseUrl() })
 
   sendEmailSafe({ to, subject: "Bem-vindo à Mariva", text, html })
+}
+
+// Código para recuperar a palavra-passe. É pedido pela pessoa, por isso não depende das preferências de email.
+export function sendPasswordResetCode({ to, userName, code }) {
+  const { text, html } = passwordResetEmail({ userName, code })
+  sendEmailSafe({ to, subject: "Código para mudar a palavra-passe — Mariva", text, html })
 }
 
 // Alerta de segurança após alteração de palavra-passe.

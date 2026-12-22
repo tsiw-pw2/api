@@ -63,6 +63,11 @@ app.use((err, req, res, next) => {
     err.status = 400
   }
 
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    err.message = "A fotografia é demasiado grande. O máximo é 2 MB."
+    err.status = 413
+  }
+
   const status = err.status || 500
   if (status >= 500) console.error(err)
 

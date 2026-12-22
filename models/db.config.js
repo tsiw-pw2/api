@@ -7,11 +7,13 @@ import { WasteType } from "./waste_type.model.js"
 import { Waste } from "./waste.model.js"
 import { CampaignBeach } from "./campaign_beach.model.js"
 import { Campaign } from "./campaign.model.js"
+import { CampaignPhoto } from "./campaign_photo.model.js"
 import { Registration } from "./registration.model.js"
 import { Comment } from "./comment.model.js"
 import { WasteCollection } from "./waste_collection.model.js"
 import { WasteSubmission } from "./waste_submission.model.js"
 import { OrganizerRequest } from "./organizer_request.model.js"
+import { PasswordReset } from "./password_reset.model.js"
 import { RefreshToken } from "./refresh_token.model.js"
 
 // Reexportar a instância para controladores que precisam de funções Sequelize (ex.: LOWER no login).
@@ -41,4 +43,4 @@ try {
 }
 
 // Ponto único de importação de modelos na API (evitar importar ficheiros .model.js directamente).
-export { User, BeachLocation, Beach, WasteType, Waste, CampaignBeach, Campaign, Registration, Comment, WasteCollection, WasteSubmission, OrganizerRequest, RefreshToken }
+export { User, BeachLocation, Beach, WasteType, Waste, CampaignBeach, Campaign, CampaignPhoto, Registration, Comment, WasteCollection, WasteSubmission, OrganizerRequest, PasswordReset, RefreshToken }

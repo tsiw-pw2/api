@@ -3,6 +3,9 @@ import { getAllCampaigns, createCampaignHandler, getCampaignById, updateCampaign
 import { getAllRegistrations, createRegistrationHandler, updateRegistrationHandler } from "../controllers/campaign-registrations.controller.js"
 import { getAllComments, createCommentHandler, updateCommentHandler, deleteCommentHandler } from "../controllers/campaign-comments.controller.js"
 import { getAllWasteCollections, createWasteCollectionHandler, updateWasteCollectionHandler, deleteWasteCollectionHandler } from "../controllers/campaign-waste-collections.controller.js"
+import { createCampaignPhoto, deleteCampaignPhoto, getCampaignPhotos, requireCampaignManager } from "../controllers/campaign-photos.controller.js"
+import { createCheckIn } from "../controllers/campaign-check-ins.controller.js"
+import { imageUpload } from "../utils/image-upload.js"
 import { verifyToken, requireRole, requireAnyRole } from "../middlewares/auth.middlewares.js"
 import { registrationEnrollIpLimiter, registrationEnrollUserLimiter } from "../utils/rate-limit.js"
 
@@ -41,6 +44,12 @@ router.get("/:id/waste-collections", getAllWasteCollections)
 router.post("/:id/waste-collections", createWasteCollectionHandler)
 router.patch("/:id/waste-collections/:collectionId", updateWasteCollectionHandler)
 router.delete("/:id/waste-collections/:collectionId", deleteWasteCollectionHandler)
+
+router.post("/:id/check-ins", createCheckIn)
+
+router.get("/:id/photos", getCampaignPhotos)
+router.post("/:id/photos", requireCampaignManager, imageUpload.single("photo"), createCampaignPhoto)
+router.delete("/:id/photos/:photoId", deleteCampaignPhoto)
 
 router.get("/:id", getCampaignById)
 router.patch("/:id", requireAnyRole("admin", "organizer"), updateCampaignHandler)
