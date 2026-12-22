@@ -1,6 +1,6 @@
 import { Beach, Campaign, CampaignBeach, User, Waste, WasteCollection } from "../models/db.config.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { assertCanAccessCampaignWasteData, collectionEstimatedWeightKg } from "../utils/domain.utils.js"
+import { assertCanAccessCampaignWasteData, collectionEstimatedWeightKg, hasCampaignStarted } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
 import { loadActorContext, wasteCollectionCollectionCreateAllowed, wasteCollectionItemActions } from "../utils/hypermedia.permissions.js"
 
@@ -161,7 +161,14 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
     throw validationError(["Invalid id"])
   }
 
-  await assertCanInteractWithCampaignCollections(actorId, campaignId)
+  const campaign = await assertCanInteractWithCampaignCollections(actorId, campaignId)
+  if (!hasCampaignStarted(campaign)) {
+    throw createError({
+      status: 400,
+      description: "Só podes registar recolhas depois de a campanha começar.",
+      errors: { code: ["campaign_not_started"] }
+    })
+  }
 
   const beachId = body.beachId
   const wasteId = body.wasteId

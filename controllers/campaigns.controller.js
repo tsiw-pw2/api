@@ -1,8 +1,8 @@
 import { sequelize, Beach, BeachLocation, Campaign, CampaignBeach, Comment, Registration, User, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { createError, passControllerError, missingFieldsValidationError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { assertCampaignEndOnOrAfterStart, buildCampaignListWhere, computeWasteImpactTotals, districtCodeFromLabel, isValidDistrictCode, parseCampaignListFilters } from "../utils/domain.utils.js"
+import { assertCampaignEndOnOrAfterStart, buildCampaignListWhere, countOccupiedVacancies, computeWasteImpactTotals, districtCodeFromLabel, hasCampaignStarted, isValidDistrictCode, parseCampaignListFilters } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withCampaignResourceLinksForActor, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
-import { campaignCollectionCreateAllowed, campaignItemActions, loadActorContext, registrationCollectionCreateAllowed, viewerRegistrationActions } from "../utils/hypermedia.permissions.js"
+import { campaignCollectionCreateAllowed, campaignItemActions, loadActorContext, evaluateRegistrationCollectionCreate, viewerRegistrationActions } from "../utils/hypermedia.permissions.js"
 
 // --- Helpers de datas (API aceita ISO ou DD/MM/AAAA; BD guarda DATE como AAAA-MM-DD) ---
 
@@ -72,6 +72,7 @@ const STATUS_UI_TO_DB = {
 
 const MAX_CAMPAIGN_TITLE_LENGTH = 255
 const MAX_CAMPAIGN_INFORMATION_LENGTH = 8000
+const MAX_CAMPAIGN_VACANCIES = 100_000
 
 // Incluir praias e município na listagem (N:N via campanha_praia).
 const CAMPAIGN_LIST_BEACHES_INCLUDE = {
@@ -94,6 +95,17 @@ function meetingLocationFromDraft(information) {
   const t = information?.trim() ?? ""
   if (t.length === 0) return "Local a definir"
   return t.length > 255 ? t.slice(0, 255) : t
+}
+
+// Vagas do pedido: undefined = campo não enviado; null ou vazio = sem limite.
+function parseVacancies(raw) {
+  if (raw === undefined) return undefined
+  if (raw === null || raw === "") return null
+  const value = typeof raw === "string" ? Number(raw.trim()) : raw
+  if (!Number.isInteger(value) || value < 1 || value > MAX_CAMPAIGN_VACANCIES) {
+    throw validationError({ vacancies: ["Invalid vacancies"] })
+  }
+  return value
 }
 
 // Normalizar a hora de encontro para guardar na base de dados (HH:MM → HH:MM:SS).
@@ -265,6 +277,8 @@ export async function createCampaign(actorUserId, body) {
     }
   }
 
+  const vacancies = parseVacancies(body.vacancies) ?? null
+
   // Criar campanha e ligações às praias numa transação atómica.
   const row = await sequelize.transaction(async (t) => {
     const now = new Date()
@@ -277,6 +291,7 @@ export async function createCampaign(actorUserId, body) {
         startDate,
         endDate,
         status: statusDb,
+        vacancies,
         organizerId: actorUserId,
         districtCode: districtRaw,
         createdAt: now,
@@ -371,14 +386,36 @@ export async function updateCampaign(actorUserId, campaignId, body) {
     throw validationError(["Invalid request"])
   }
 
-  campaign.title = title
-  campaign.description = information.length > 0 ? information : null
-  campaign.meetingLocation = meetingLocationFromDraft(information)
-  campaign.meetingTime = meetingTime
-  campaign.startDate = startDate
-  campaign.endDate = endDate
-  campaign.status = statusDb
-  await campaign.save()
+  const vacancies = parseVacancies(body.vacancies)
+
+  await sequelize.transaction(async (transaction) => {
+    // Mesmo bloqueio das inscrições: ninguém entra enquanto o limite muda.
+    await campaign.reload({ transaction, lock: transaction.LOCK.UPDATE, include: [] })
+
+    if (vacancies !== undefined && vacancies !== campaign.vacancies) {
+      const occupied = await countOccupiedVacancies(campaign.id, transaction)
+      if (vacancies !== null && vacancies < occupied) {
+        throw createError({
+          status: 400,
+          description: `Já há ${occupied} inscritos. Indica ${occupied} vagas ou mais.`,
+          errors: { code: ["vacancies_below_enrolled"] }
+        })
+      }
+      campaign.vacancies = vacancies
+    }
+
+    // O local de encontro vem das informações; se elas não mudaram, manter o que está guardado.
+    if (body.information !== undefined && information !== (campaign.description ?? "").trim()) {
+      campaign.description = information.length > 0 ? information : null
+      campaign.meetingLocation = meetingLocationFromDraft(information)
+    }
+    campaign.title = title
+    campaign.meetingTime = meetingTime
+    campaign.startDate = startDate
+    campaign.endDate = endDate
+    campaign.status = statusDb
+    await campaign.save({ transaction })
+  })
 
   const updated = await Campaign.findByPk(campaign.id, {
     include: [CAMPAIGN_LIST_BEACHES_INCLUDE]
@@ -516,7 +553,7 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     wasteRowsForMetrics,
     viewerRegistration
   ] = await Promise.all([
-    Registration.count({ where: { campaignId } }),
+    countOccupiedVacancies(campaignId),
     Registration.count({ where: { campaignId, status: 0 } }),
     Comment.count({ where: commentsCountWhere }),
     WasteCollection.count({ where: wasteWhere }),
@@ -540,9 +577,12 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
 
   // Hipermedia: indicador para a interface saber se pode mostrar acção de auto-inscrição.
   let viewerCanEnroll = false
+  let viewerEnrollBlockReason = null
   if (typeof viewerUserId === "string" && isUuidParam(viewerUserId)) {
     const actor = await loadActorContext(viewerUserId)
-    viewerCanEnroll = await registrationCollectionCreateAllowed(actor, campaignId)
+    const enrollCheck = await evaluateRegistrationCollectionCreate(actor, campaignId)
+    viewerCanEnroll = enrollCheck.allowed
+    viewerEnrollBlockReason = enrollCheck.reason
   }
 
   const metrics = {
@@ -589,11 +629,14 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     districtCode: campaign.districtCode ?? null,
     status: mapStatusForDetailsUi(campaign.status),
     editStatus: editStatusKeyFromDbStatus(campaign.status),
+    vacancies: campaign.vacancies ?? null,
+    hasStarted: hasCampaignStarted(campaign),
     organizer,
     beaches,
     metrics,
     viewerCanPostComment,
     viewerCanEnroll,
+    viewerEnrollBlockReason,
     viewerRegistration
   }
 }

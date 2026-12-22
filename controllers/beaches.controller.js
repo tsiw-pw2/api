@@ -1,12 +1,11 @@
 import { Op } from "sequelize"
-import { Beach, BeachLocation, User } from "../models/db.config.js"
+import { Beach, BeachLocation, Campaign, CampaignBeach, User } from "../models/db.config.js"
 import { conflictError, createError, passControllerError, missingFieldsValidationError, notFoundError, validationError, mapSequelizeError, collectMissingStringFields, isUuidParam } from "../utils/error.utils.js"
 import { buildBeachListWhere, districtCodeFromLabel, districtLabelFromCode, escapeLikePattern, parseBeachListFilters } from "../utils/domain.utils.js"
 import { BEACHES_BASE, listResponse, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
 import { beachCollectionCreateAllowed, beachItemActions, loadActorContext } from "../utils/hypermedia.permissions.js"
 
 // Limites alinhados com colunas da BD e contrato REST (textos de erro da API em inglês).
-const DUPLICATE_BEACH_NAME_PT = "Já existe uma praia com este nome."
 const MAX_BEACH_NAME_LENGTH = 255
 const MAX_MUNICIPALITY_LENGTH = 128
 const LATITUDE_MIN = -90
@@ -109,10 +108,12 @@ async function assertCanModifyBeach(_beach, userId) {
 // Mapear erros Sequelize de praia (nome único, chave estrangeira em campanhas).
 function mapBeachSequelizeError(error) {
   return mapSequelizeError(error, {
-    onUnique: () => conflictError({ beach: DUPLICATE_BEACH_NAME_PT }),
-    onForeignKey: () =>
-      conflictError({ beach: "Cannot delete beach while it is referenced" })
+    onForeignKey: beachInUseError
   })
+}
+
+function beachInUseError() {
+  return conflictError({ beach: "Cannot delete beach while it is referenced" })
 }
 
 /**
@@ -323,7 +324,7 @@ export const updateBeach = async (req, res, next) => {
  * Autenticação: sim (Bearer JWT, admin ou organizador)
  *
  * Regras de negócio:
- * - Falhar se existirem campanhas ou dependências RESTRICT.
+ * - Falhar (409) se a praia estiver em alguma campanha não eliminada.
  *
  * Notas técnicas:
  * - Resposta 204; destroy() com eliminação lógica activo no modelo.
@@ -339,7 +340,14 @@ export const deleteBeach = async (req, res, next) => {
       return next(notFoundError("beach", id))
     }
     await assertCanModifyBeach(beach, req.user.sub)
-    // Eliminação lógica; devolver 409 se a praia estiver referenciada em campanhas (RESTRICT → mapBeachSequelizeError).
+    // A eliminação é lógica, por isso a chave estrangeira não impede nada: verificar aqui as campanhas não eliminadas.
+    const inUse = await CampaignBeach.count({
+      where: { beachId: id },
+      include: [{ model: Campaign, as: "campaign", required: true, attributes: [] }]
+    })
+    if (inUse > 0) {
+      return next(beachInUseError())
+    }
     await beach.destroy()
     res.status(204).send()
   } catch (error) {

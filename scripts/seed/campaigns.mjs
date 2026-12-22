@@ -39,6 +39,7 @@ export async function seedCampaigns() {
       startDate: in14,
       endDate: in14,
       status: 1,
+      vacancies: 30,
       organizerId: IDS.users.organizer2,
       districtCode: "aveiro",
       createdAt: now,

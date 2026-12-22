@@ -52,6 +52,12 @@ Campaign.init(
       defaultValue: 0,
       field: "estado"
     },
+    vacancies: {
+      // Número máximo de inscritos; NULL = sem limite
+      type: DataTypes.INTEGER.UNSIGNED,
+      allowNull: true,
+      field: "vagas"
+    },
     organizerId: {
       type: DataTypes.CHAR(36),
       allowNull: false,

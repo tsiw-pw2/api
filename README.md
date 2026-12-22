@@ -95,6 +95,14 @@ Para testar a partir do zero: **apaga tudo** e deixa uma conta por cargo (`admin
 pnpm run db:reset-test
 ```
 
+Para acrescentar colunas novas a uma base que já existe (ex.: `campanha.vagas`), **sem apagar dados**:
+
+```bash
+pnpm run db:migrate
+```
+
+O arranque da API só cria tabelas em falta, não colunas. O script pode correr-se várias vezes e recusa-se a alterar a base original `limpeza_praias`.
+
 Para pôr as campanhas de demonstração com datas actuais **sem apagar dados** (ex.: no dia da apresentação):
 
 ```bash

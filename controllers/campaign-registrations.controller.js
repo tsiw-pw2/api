@@ -1,6 +1,6 @@
-import { Campaign, Registration, User } from "../models/db.config.js"
+import { sequelize, Campaign, Registration, User } from "../models/db.config.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { assertEligibleForCampaignEnrollment, isCampaignOpenForSelfEnrollment } from "../utils/domain.utils.js"
+import { assertEligibleForCampaignEnrollment, countOccupiedVacancies, hasCampaignStarted, isCampaignFull, isCampaignOpenForSelfEnrollment } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withRegistrationResourceLinks } from "../utils/response.utils.js"
 import { evaluateRegistrationCollectionCreate, loadActorContext, REGISTRATION_ENROLL_BLOCK_REASONS, registrationEnrollForbiddenError, registrationItemActions } from "../utils/hypermedia.permissions.js"
 import { dispatchRegistrationCancelledEmail, dispatchRegistrationEmails } from "../services/email/transactional.js"
@@ -86,139 +86,102 @@ export async function listRegistrationsForCampaign(
   }
 }
 
+async function loadRegistrationDto(registrationId) {
+  const row = await Registration.findByPk(registrationId, {
+    include: [
+      { model: User, as: "user", attributes: ["id", "name", "email", "phone"] }
+    ]
+  })
+  if (!row) {
+    throw notFoundError("Registration")
+  }
+  return toRegistrationDto(row)
+}
+
+// Bloquear a linha da campanha: dois pedidos para a última vaga ficam em fila e o segundo já vê a contagem certa.
+async function lockCampaign(campaignId, transaction) {
+  const campaign = await Campaign.findByPk(campaignId, {
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  })
+  if (!campaign) {
+    throw notFoundError("Campaign")
+  }
+  return campaign
+}
+
+async function assertHasVacancy(campaign, transaction) {
+  if (isCampaignFull(campaign, await countOccupiedVacancies(campaign.id, transaction))) {
+    throw registrationEnrollForbiddenError(REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_FULL)
+  }
+}
+
 // Inscrever o utilizador autenticado na campanha (ou reactivar inscrição cancelada/eliminada logicamente).
 export async function createSelfRegistration(campaignId, userId) {
   if (!isUuidParam(campaignId)) {
     throw validationError(["Invalid id"])
   }
 
-  const campaign = await Campaign.findByPk(campaignId)
-  if (!campaign) {
-    throw notFoundError("Campaign")
-  }
+  const registrationId = await sequelize.transaction(async (transaction) => {
+    const campaign = await lockCampaign(campaignId, transaction)
 
-  // Campanha tem de estar em aberta_inscricoes (estado na BD = 1).
-  if (!isCampaignOpenForSelfEnrollment(campaign.status)) {
-    throw validationError(["Invalid request"])
-  }
+    // Campanha tem de estar em aberta_inscricoes (estado na BD = 1) e ainda não ter começado.
+    if (!isCampaignOpenForSelfEnrollment(campaign.status)) {
+      throw registrationEnrollForbiddenError(REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_CLOSED)
+    }
+    if (hasCampaignStarted(campaign)) {
+      throw registrationEnrollForbiddenError(REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_STARTED)
+    }
 
-  const user = await User.findByPk(userId, { attributes: ["isBlocked", "birthDate"] })
-  if (!user || user.isBlocked) {
-    throw validationError(["Invalid request"])
-  }
+    const user = await User.findByPk(userId, {
+      attributes: ["isBlocked", "birthDate"],
+      transaction
+    })
+    if (!user || user.isBlocked) {
+      throw validationError(["Invalid request"])
+    }
 
-  // Idade mínima 16 anos para auto-inscrição.
-  assertEligibleForCampaignEnrollment(user.birthDate)
+    // Idade mínima 16 anos para auto-inscrição.
+    assertEligibleForCampaignEnrollment(user.birthDate)
 
-  // Incluir registos eliminados logicamente para permitir reactivar inscrição cancelada.
-  const existing = await Registration.findOne({
-    where: { campaignId, userId },
-    paranoid: false
-  })
-
-  const now = new Date()
-
-  if (existing) {
+    // Incluir registos eliminados logicamente para permitir reactivar inscrição cancelada.
+    const existing = await Registration.findOne({
+      where: { campaignId, userId },
+      paranoid: false,
+      transaction
+    })
     // Inscrição activa (não cancelada e não eliminada logicamente) impede novo POST.
-    if (!existing.deletedAt && existing.status !== 2) {
+    if (existing && !existing.deletedAt && existing.status !== 2) {
       throw registrationEnrollForbiddenError(REGISTRATION_ENROLL_BLOCK_REASONS.ALREADY_ENROLLED)
     }
-    // Reactivar inscrição cancelada ou eliminada logicamente em vez de criar duplicado (único por campanha_id + utilizador_id).
-    existing.deletedAt = null
-    existing.role = 0
-    existing.status = 1
-    existing.attendance = null
-    existing.updatedAt = now
-    await existing.save()
-    const full = await Registration.findByPk(existing.id, {
-      include: [
-        { model: User, as: "user", attributes: ["id", "name", "email", "phone"] }
-      ]
-    })
-    if (!full) {
-      throw notFoundError("Registration")
+
+    await assertHasVacancy(campaign, transaction)
+
+    const now = new Date()
+    if (existing) {
+      // Reactivar em vez de criar duplicado (único por campanha_id + utilizador_id).
+      existing.deletedAt = null
+      existing.role = 0
+      existing.status = 1
+      existing.attendance = null
+      existing.updatedAt = now
+      await existing.save({ transaction })
+      return existing.id
     }
-    return toRegistrationDto(full)
-  }
 
-  // Nova inscrição: papel 0 (voluntário), estado 1 (confirmada por auto-inscrição).
-  const row = await Registration.create({
-    campaignId,
-    userId,
-    role: 0,
-    status: 1,
-    createdAt: now,
-    updatedAt: now
+    // Nova inscrição: papel 0 (voluntário), estado 1 (confirmada por auto-inscrição).
+    const row = await Registration.create(
+      { campaignId, userId, role: 0, status: 1, createdAt: now, updatedAt: now },
+      { transaction }
+    )
+    return row.id
   })
 
-  const full = await Registration.findByPk(row.id, {
-    include: [
-      { model: User, as: "user", attributes: ["id", "name", "email", "phone"] }
-    ]
-  })
-
-  if (!full) {
-    throw notFoundError("Registration")
-  }
-
-  return toRegistrationDto(full)
+  return loadRegistrationDto(registrationId)
 }
 
-// Actualizar papel, estado ou presença de uma inscrição consoante as permissões do pedido.
-export async function updateRegistration(registrationId, requesterId, body) {
-  if (!isUuidParam(registrationId)) {
-    throw validationError(["Invalid id"])
-  }
-
-  const registration = await Registration.findByPk(registrationId, {
-    include: [{ model: Campaign, as: "campaign" }]
-  })
-
-  if (!registration) {
-    throw notFoundError("Registration")
-  }
-
-  const campaign = registration.campaign
-  if (!campaign) {
-    throw notFoundError("Campaign")
-  }
-
-  const isSelf = registration.userId === requesterId
-  // Organizador da campanha ou admin podem gerir qualquer inscrição; voluntário só a própria.
-  const isOrgOrAdmin =
-    campaign.organizerId === requesterId ||
-    (await User.findByPk(requesterId, { attributes: ["isAdmin"] }))?.isAdmin
-
-  if (!isSelf && !isOrgOrAdmin) {
-    throw createError(403, "Forbidden")
-  }
-
-  // Voluntário só pode cancelar a própria inscrição (estado=2).
-  if (isSelf && !isOrgOrAdmin) {
-    const nextStatus = Number(body?.status)
-    if (nextStatus !== 2) {
-      throw createError(403, "Forbidden")
-    }
-    const wasCancelled = registration.status === 2
-    registration.status = 2
-    await registration.save()
-    const full = await Registration.findByPk(registration.id, {
-      include: [
-        { model: User, as: "user", attributes: ["id", "name", "email", "phone"] }
-      ]
-    })
-    if (!full) {
-      throw notFoundError("Registration")
-    }
-    if (!wasCancelled) {
-      dispatchRegistrationCancelledEmail({
-        campaign,
-        volunteerUserId: registration.userId
-      })
-    }
-    return toRegistrationDto(full)
-  }
-
+// Aplicar papel, estado e presença pedidos por quem gere a campanha.
+async function applyManagerChanges(registration, campaign, body, transaction) {
   if (body.role !== undefined) {
     const r = Number(body.role)
     if (r !== 0 && r !== 1) {
@@ -227,46 +190,75 @@ export async function updateRegistration(registrationId, requesterId, body) {
     registration.role = r
   }
 
-  let becameCancelled = false
   if (body.status !== undefined) {
     const s = Number(body.status)
     if (s !== 0 && s !== 1 && s !== 2) {
       throw validationError(["Invalid request"])
     }
-    becameCancelled = s === 2 && registration.status !== 2
+    // Voltar a aceitar uma inscrição cancelada ocupa uma vaga.
+    if (registration.status === 2 && s !== 2) {
+      await assertHasVacancy(campaign, transaction)
+    }
     registration.status = s
   }
 
   if (body.attendance !== undefined) {
-    if (body.attendance === null) {
-      registration.attendance = null
-    } else if (typeof body.attendance === "boolean") {
-      registration.attendance = body.attendance
-    } else {
+    if (body.attendance !== null && typeof body.attendance !== "boolean") {
       throw validationError(["Invalid request"])
     }
+    registration.attendance = body.attendance
+  }
+}
+
+// Actualizar papel, estado ou presença de uma inscrição consoante as permissões do pedido.
+export async function updateRegistration(registrationId, requesterId, body) {
+  if (!isUuidParam(registrationId)) {
+    throw validationError(["Invalid id"])
   }
 
-  await registration.save()
-
-  if (becameCancelled) {
-    dispatchRegistrationCancelledEmail({
-      campaign,
-      volunteerUserId: registration.userId
-    })
-  }
-
-  const full = await Registration.findByPk(registration.id, {
-    include: [
-      { model: User, as: "user", attributes: ["id", "name", "email", "phone"] }
-    ]
-  })
-
-  if (!full) {
+  const target = await Registration.findByPk(registrationId, { attributes: ["campaignId"] })
+  if (!target) {
     throw notFoundError("Registration")
   }
 
-  return toRegistrationDto(full)
+  const { campaign, volunteerUserId, becameCancelled } = await sequelize.transaction(
+    async (transaction) => {
+      const campaign = await lockCampaign(target.campaignId, transaction)
+      const registration = await Registration.findByPk(registrationId, { transaction })
+      if (!registration) {
+        throw notFoundError("Registration")
+      }
+      const wasCancelled = registration.status === 2
+
+      // Organizador da campanha ou admin podem gerir qualquer inscrição; voluntário só a própria.
+      const isOrgOrAdmin =
+        campaign.organizerId === requesterId ||
+        (await User.findByPk(requesterId, { attributes: ["isAdmin"], transaction }))?.isAdmin
+
+      if (isOrgOrAdmin) {
+        await applyManagerChanges(registration, campaign, body, transaction)
+      } else {
+        // Voluntário só pode cancelar a própria inscrição (estado=2).
+        if (registration.userId !== requesterId || Number(body?.status) !== 2) {
+          throw createError(403, "Forbidden")
+        }
+        registration.status = 2
+      }
+      await registration.save({ transaction })
+
+      return {
+        campaign,
+        volunteerUserId: registration.userId,
+        becameCancelled: registration.status === 2 && !wasCancelled
+      }
+    }
+  )
+
+  if (becameCancelled) {
+    dispatchRegistrationCancelledEmail({ campaign, volunteerUserId })
+  }
+
+  return loadRegistrationDto(registrationId)
 }
 
 // Confirmar que a inscrição pertence à campanha indicada no URL (sub-recurso aninhado).
@@ -344,7 +336,7 @@ export const getAllRegistrations = async (req, res, next) => {
  * Autenticação: sim (Bearer JWT)
  *
  * Regras de negócio:
- * - Campanha em estado aberta_inscricoes; idade mínima 16 (birthDate).
+ * - Campanha em estado aberta_inscricoes, por começar e com vagas; idade mínima 16 (birthDate).
  * - Reactivar inscrição cancelada em vez de duplicar; papel voluntário por defeito.
  *
  * Notas técnicas:

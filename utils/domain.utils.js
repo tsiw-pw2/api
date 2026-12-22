@@ -473,6 +473,32 @@ export function isCampaignOpenForSelfEnrollment(dbStatus) {
   return Number(dbStatus) === 1
 }
 
+// As horas das campanhas são hora de Portugal continental, seja qual for o fuso do servidor.
+const LISBON_DATE_TIME = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Lisbon",
+  dateStyle: "short",
+  timeStyle: "medium"
+})
+
+// Indica se já passou a data e hora de início (sem hora de encontro conta a partir da meia-noite).
+export function hasCampaignStarted(campaign, now = new Date()) {
+  const date = toIsoDateOnly(campaign.startDate)
+  const time = String(campaign.meetingTime ?? "").slice(0, 5) || "00:00"
+  return LISBON_DATE_TIME.format(now) >= `${date} ${time}:00`
+}
+
+// Inscrições que ocupam vaga: pendentes (0) e confirmadas (1). As canceladas libertam o lugar.
+export function countOccupiedVacancies(campaignId, transaction) {
+  return Registration.count({
+    where: { campaignId, status: { [Op.in]: [0, 1] } },
+    transaction
+  })
+}
+
+export function isCampaignFull(campaign, occupied) {
+  return campaign.vacancies != null && occupied >= campaign.vacancies
+}
+
 // Garante que a data de nascimento cumpre idade mínima para inscrição em campanha.
 export function isEligibleForCampaignEnrollment(birthDate) {
   const iso = toIsoDateOnly(birthDate)

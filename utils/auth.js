@@ -129,8 +129,8 @@ async function createRefreshTokenRecord(userId) {
 }
 
 export async function attachAuthSession(res, user) {
-  // Garantir uma única sessão refresh activa por utilizador (login ou registo).
-  await revokeUserRefreshTokens(user.id)
+  // Uma sessão por dispositivo: entrar no telemóvel não termina a da web.
+  // Mudar a palavra-passe ou bloquear a conta continua a terminar todas (bumpUserTokenVersion).
   const rawToken = await createRefreshTokenRecord(user.id)
   setRefreshCookie(res, rawToken)
 }

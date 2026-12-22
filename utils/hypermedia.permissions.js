@@ -3,7 +3,7 @@ import { Op } from "sequelize"
 import { Campaign, Registration, User } from "../models/db.config.js"
 import { roleHasCapability } from "../middlewares/auth.middlewares.js"
 import { createError } from "./error.utils.js"
-import { assertCanAccessCampaignParticipantData, assertCanAccessCampaignWasteData, isCampaignOpenForSelfEnrollment, isEligibleForCampaignEnrollment } from "./domain.utils.js"
+import { assertCanAccessCampaignParticipantData, assertCanAccessCampaignWasteData, countOccupiedVacancies, hasCampaignStarted, isCampaignFull, isCampaignOpenForSelfEnrollment, isEligibleForCampaignEnrollment } from "./domain.utils.js"
 
 const actorContextCache = new Map()
 
@@ -114,6 +114,8 @@ export const REGISTRATION_ENROLL_BLOCK_REASONS = {
   NOT_ALLOWED: "not_allowed",
   CAMPAIGN_NOT_FOUND: "campaign_not_found",
   CAMPAIGN_CLOSED: "campaign_closed",
+  CAMPAIGN_STARTED: "campaign_started",
+  CAMPAIGN_FULL: "campaign_full",
   BLOCKED: "blocked",
   ALREADY_ENROLLED: "already_enrolled",
   PROFILE_INCOMPLETE: "profile_incomplete"
@@ -124,6 +126,10 @@ const ENROLL_BLOCK_MESSAGES = {
   [REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_NOT_FOUND]: "Campanha não encontrada.",
   [REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_CLOSED]:
     "As inscrições não estão abertas nesta campanha.",
+  [REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_STARTED]:
+    "Esta campanha já começou.",
+  [REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_FULL]:
+    "Esta campanha já não tem vagas.",
   [REGISTRATION_ENROLL_BLOCK_REASONS.BLOCKED]: "A tua conta está bloqueada.",
   [REGISTRATION_ENROLL_BLOCK_REASONS.ALREADY_ENROLLED]:
     "Já tens uma inscrição nesta campanha.",
@@ -138,7 +144,7 @@ export async function evaluateRegistrationCollectionCreate(actor, campaignId) {
   }
 
   const campaign = await Campaign.findByPk(campaignId, {
-    attributes: ["id", "status", "organizerId"]
+    attributes: ["id", "status", "organizerId", "startDate", "meetingTime", "vacancies"]
   })
   if (!campaign) {
     return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_NOT_FOUND }
@@ -146,6 +152,9 @@ export async function evaluateRegistrationCollectionCreate(actor, campaignId) {
 
   if (!isCampaignOpenForSelfEnrollment(campaign.status)) {
     return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_CLOSED }
+  }
+  if (hasCampaignStarted(campaign)) {
+    return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_STARTED }
   }
   if (actor.isBlocked) {
     return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.BLOCKED }
@@ -159,6 +168,9 @@ export async function evaluateRegistrationCollectionCreate(actor, campaignId) {
   })
   if (existing && !existing.deletedAt && existing.status !== 2) {
     return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.ALREADY_ENROLLED }
+  }
+  if (isCampaignFull(campaign, await countOccupiedVacancies(campaignId))) {
+    return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_FULL }
   }
 
   const user = await User.findByPk(actor.actorId, { attributes: ["birthDate"] })

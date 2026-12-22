@@ -1,9 +1,9 @@
 import { Op } from "sequelize"
-import { Beach, Campaign, CampaignBeach, Registration, Waste, WasteCollection, WasteType } from "../models/db.config.js"
+import { Beach, Campaign, CampaignBeach, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { roleFromUser, roleHasCapability } from "../middlewares/auth.middlewares.js"
 import { User } from "../models/db.config.js"
 import { createError, passControllerError } from "../utils/error.utils.js"
-import { aggregateWasteByType, collectionImpactWeightKg, computeWasteImpactTotals, toIsoDateOnly } from "../utils/domain.utils.js"
+import { aggregateWasteByType, collectionImpactWeightKg, computeWasteImpactTotals, countOccupiedVacancies, toIsoDateOnly } from "../utils/domain.utils.js"
 import { BEACHES_BASE, CAMPAIGNS_BASE, DASHBOARD_BASE, DASHBOARD_OVERVIEW_PATH, USERS_ME_PATH, WASTE_ITEMS_BASE } from "../utils/response.utils.js"
 
 // Formatar data ISO (AAAA-MM-DD) para texto longo em português de Portugal (painel operacional).
@@ -188,7 +188,7 @@ async function buildDashboardOverview() {
 
   if (nextCampaign) {
     const [inscCount, beachLinkCount] = await Promise.all([
-      Registration.count({ where: { campaignId: nextCampaign.id } }),
+      countOccupiedVacancies(nextCampaign.id),
       CampaignBeach.count({ where: { campaignId: nextCampaign.id } })
     ])
     nextCampaignRows = [
