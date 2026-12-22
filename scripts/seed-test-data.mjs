@@ -12,10 +12,11 @@
  */
 import dotenv from "dotenv"
 import path from "path"
+import { Op } from "sequelize"
 import { fileURLToPath } from "url"
 import { addDays, addDaysAsDate } from "./seed/dates.mjs"
 import { IDS } from "./seed/ids.mjs"
-import { TEST_BEACHES, TEST_CAMPAIGNS, TEST_COMMENTS, TEST_USERS, VOLUNTEER_COUNT } from "./seed/test-data.mjs"
+import { TEST_BEACHES, TEST_CAMPAIGNS, TEST_COMMENTS, TEST_REQUESTS, TEST_USERS, VOLUNTEER_COUNT } from "./seed/test-data.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 dotenv.config({ path: path.join(__dirname, "..", ".env"), quiet: true })
@@ -43,6 +44,7 @@ async function main() {
       const passwordHash = await hashPassword(process.env.SEED_DEFAULT_PASSWORD ?? "Demo2026!")
       const users = await addUsers(db, passwordHash, transaction)
       await addBeaches(db, users.organizador, transaction)
+      await addRequests(db, users, transaction)
       await addCampaigns(db, users, transaction)
     })
     if (remove) console.log(`✓ Dados de teste retirados de ${process.env.DB_NAME}.`)
@@ -53,7 +55,8 @@ async function main() {
 }
 
 async function removeCampaigns({ Campaign, CampaignBeach, Comment, Registration, WasteCollection, WasteSubmission }, transaction) {
-  const campaignId = TEST_CAMPAIGNS.map((c) => c.id)
+  // Pelo prefixo, para apanhar também as de versões anteriores deste script.
+  const campaignId = { [Op.like]: "f1000000-0004-%" }
   const options = { where: { campaignId }, force: true, transaction }
   const collections = await WasteCollection.findAll({ where: { campaignId }, attributes: ["id"], paranoid: false, transaction })
   await WasteSubmission.destroy({ where: { collectionId: collections.map((c) => c.id) }, transaction })
@@ -63,7 +66,7 @@ async function removeCampaigns({ Campaign, CampaignBeach, Comment, Registration,
 
 // Contas e praias que já estejam a ser usadas fora dos dados de teste ficam, para não estragar o resto.
 async function removeUsersAndBeaches(db, transaction) {
-  const { Beach, BeachLocation, Campaign, CampaignBeach, Comment, RefreshToken, Registration, User, WasteCollection, WasteSubmission } = db
+  const { Beach, BeachLocation, Campaign, CampaignBeach, Comment, OrganizerRequest, RefreshToken, Registration, User, WasteCollection, WasteSubmission } = db
   const usedBeaches = await CampaignBeach.findAll({ attributes: ["beachId"], paranoid: false, raw: true, transaction })
   const beachIds = TEST_BEACHES.map((b) => b.id).filter((id) => !usedBeaches.some((row) => row.beachId === id))
   await Beach.destroy({ where: { id: beachIds }, force: true, transaction })
@@ -71,6 +74,7 @@ async function removeUsersAndBeaches(db, transaction) {
   const locationIds = TEST_BEACHES.map((b) => b.locationId).filter((id) => !usedLocations.some((row) => row.beachLocationId === id))
   await BeachLocation.destroy({ where: { id: locationIds }, force: true, transaction })
 
+  await OrganizerRequest.destroy({ where: { id: TEST_REQUESTS.map((r) => r.id) }, transaction })
   for (const { id, email } of TEST_USERS) {
     const uses = await Promise.all([
       Campaign.count({ where: { organizerId: id }, paranoid: false, transaction }),
@@ -89,16 +93,36 @@ async function removeUsersAndBeaches(db, transaction) {
   }
 }
 
-// Devolve o id de cada conta pelo nome curto. As que já existirem (pelo email) são usadas como estão.
+const MAIN_ROLES = {
+  "admin@demo.pt": { isAdmin: true, isOrganizer: true },
+  "organizador@demo.pt": { isAdmin: false, isOrganizer: true },
+  "voluntario@demo.pt": { isAdmin: false, isOrganizer: false }
+}
+
+// Devolve o id de cada conta pelo nome curto. As contas de teste voltam ao estado inicial (nome, cargo, bloqueio e
+// palavra-passe); uma conta com o mesmo email que não seja deste script é usada como está.
 async function addUsers({ User }, passwordHash, transaction) {
   const now = new Date()
   const existing = await User.findAll({ attributes: ["id", "email"], paranoid: false, raw: true, transaction })
   const byEmail = new Map(existing.map((u) => [u.email, u.id]))
+  const known = new Set(existing.map((u) => u.id))
+  for (const { id, key: _key, ...values } of TEST_USERS.filter((u) => known.has(u.id))) {
+    const blocked = values.isBlocked === true
+    await User.update(
+      { blockedReason: null, avatarUrl: null, ...values, isBlocked: blocked, blockedAt: blocked ? now : null, deletedAt: null, passwordHash },
+      { where: { id }, transaction }
+    )
+    byEmail.set(values.email, id)
+  }
   const missing = TEST_USERS.filter((u) => !byEmail.has(u.email))
   await User.bulkCreate(
-    missing.map(({ key: _key, ...user }) => ({ ...user, passwordHash, createdAt: now, updatedAt: now })),
+    missing.map(({ key: _key, ...user }) => ({ ...user, passwordHash, blockedAt: user.isBlocked ? now : null, createdAt: now, updatedAt: now })),
     { transaction }
   )
+  // As contas principais mantêm nome e fotografia, mas voltam ao seu cargo, desbloqueadas e com a palavra-passe conhecida.
+  for (const [email, role] of Object.entries(MAIN_ROLES)) {
+    await User.update({ ...role, isBlocked: false, blockedAt: null, blockedReason: null, passwordHash }, { where: { email }, transaction })
+  }
   const ids = Object.fromEntries(TEST_USERS.map((u) => [u.key, byEmail.get(u.email) ?? u.id]))
 
   // Conta principal do voluntário: `voluntario@demo.pt`, ou a do seed de demonstração.
@@ -108,6 +132,19 @@ async function addUsers({ User }, passwordHash, transaction) {
     throw new Error("Faltam as contas organizador@demo.pt e voluntario@demo.pt. Numa base vazia, corre primeiro pnpm run db:reset-test.")
   }
   return ids
+}
+
+async function addRequests({ OrganizerRequest }, users, transaction) {
+  const userId = TEST_USERS.map((u) => users[u.key])
+  await OrganizerRequest.destroy({ where: { userId }, transaction })
+  const now = Date.now()
+  await OrganizerRequest.bulkCreate(
+    TEST_REQUESTS.map(({ user, ...request }, i) => {
+      const createdAt = new Date(now - (i + 1) * 26 * 60 * 60 * 1000)
+      return { ...request, userId: users[user], decidedByUserId: null, decidedAt: request.status ? new Date(now) : null, createdAt, created_at: createdAt }
+    }),
+    { transaction }
+  )
 }
 
 async function addBeaches({ Beach, BeachLocation }, organizerId, transaction) {
@@ -145,7 +182,9 @@ async function addCampaigns({ Beach, Campaign, CampaignBeach, Comment, Registrat
       title: c.title,
       description: c.description,
       meetingLocation: c.meeting,
-      meetingTime: "09:00:00",
+      meetingTime: `${c.time}:00`,
+      endTime: `${c.endTime}:00`,
+      whatToBring: c.bring ?? null,
       startDate: addDays(today, c.start),
       endDate: addDays(today, c.end ?? c.start),
       status: c.status,
@@ -159,12 +198,13 @@ async function addCampaigns({ Beach, Campaign, CampaignBeach, Comment, Registrat
     const own = c.beaches.filter((id) => beaches.has(id))
     for (const beachId of own) rows.beaches.push({ campaignId: c.id, beachId, createdAt })
 
-    // Estado 0 = pendente, 1 = confirmada, 2 = cancelada.
-    if (c.viewer) rows.registrations.push({ ...base, userId: users.voluntario, role: 0, attendance: null, ...c.viewer })
+    // Inscrição: 0 pendente, 1 confirmada, 2 cancelada.
+    for (const [key, registration] of Object.entries(c.people ?? {})) {
+      rows.registrations.push({ ...base, userId: users[key], role: 0, attendance: null, ...registration })
+    }
     for (let n = 1; n <= (c.others ?? 0); n++) {
-      const pending = n <= (c.othersPending ?? 0)
-      const attended = c.status === 4 ? n % 5 !== 0 : null
-      rows.registrations.push({ ...base, userId: volunteer(n), role: 0, status: pending ? 0 : 1, attendance: pending ? null : attended })
+      const attendance = c.attended === undefined ? null : n <= c.attended ? true : c.status === 4 ? false : null
+      rows.registrations.push({ ...base, userId: volunteer(n), role: 0, status: 1, attendance })
     }
     for (const [i, [beachIndex, wasteId, unitQuantity, actualWeightKg]] of (c.collections ?? []).entries()) {
       const beachId = c.beaches[beachIndex]
@@ -196,7 +236,7 @@ async function addCampaigns({ Beach, Campaign, CampaignBeach, Comment, Registrat
 function printSummary() {
   console.log(`✓ Dados de teste prontos em ${process.env.DB_NAME}.`)
   console.log(`  • ${TEST_CAMPAIGNS.length} campanhas, ${TEST_BEACHES.length} praias e ${TEST_USERS.length} contas de teste`)
-  console.log(`  • teste1@demo.pt … teste${VOLUNTEER_COUNT}@demo.pt, menor@demo.pt, semdata@demo.pt e organizador2@demo.pt`)
+  console.log(`  • teste1@demo.pt … teste${VOLUNTEER_COUNT}@demo.pt, e as de cada situação (ver credenciais.txt)`)
   console.log("  • A palavra-passe é a de SEED_DEFAULT_PASSWORD, no .env")
 }
 
