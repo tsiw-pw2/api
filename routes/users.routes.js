@@ -3,6 +3,8 @@ import rateLimit from "express-rate-limit"
 import {
   createUser,
   getMe,
+  getMyImpact,
+  getMyRegistrations,
   patchMe,
   patchMePassword,
   patchMeAvatar,
@@ -39,6 +41,8 @@ const passwordChangeLimiter = rateLimit({
 router.post("/", registrationLimiter, createUser)
 
 router.get("/me", verifyToken, getMe)
+router.get("/me/impact", verifyToken, getMyImpact)
+router.get("/me/registrations", verifyToken, getMyRegistrations)
 router.patch("/me/password", passwordChangeLimiter, verifyToken, patchMePassword)
 router.patch(
   "/me/avatar",

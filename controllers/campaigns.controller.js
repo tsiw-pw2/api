@@ -1,3 +1,4 @@
+import { Op } from "sequelize"
 import { sequelize, Beach, BeachLocation, Campaign, CampaignBeach, Comment, Registration, User, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { createError, passControllerError, missingFieldsValidationError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
 import { assertCampaignEndOnOrAfterStart, buildCampaignListWhere, countOccupiedVacancies, computeWasteImpactTotals, districtCodeFromLabel, hasCampaignStarted, isValidDistrictCode, parseCampaignListFilters } from "../utils/domain.utils.js"
@@ -663,7 +664,7 @@ function missingCampaignPatchFields(body) {
  * Autenticação: sim (Bearer JWT)
  *
  * Regras de negócio:
- * - Filtros: scope, status (estado), district (código), datas, pesquisa q.
+ * - Filtros: scope, status (estado), district (código), beach (id), datas, pesquisa q.
  * - Visibilidade e links dependem do papel do utilizador autenticado (hipermedia estrito).
  *
  * Notas técnicas:
@@ -884,16 +885,37 @@ export async function getPublicCampaignMap() {
   return Array.from(pinByBeachId.values())
 }
 
+// Restantes praias do catálogo, sem campanha activa, para o mapa da app.
+async function getBeachesWithoutActiveCampaign(pins) {
+  const beaches = await Beach.findAll({
+    where: { id: { [Op.notIn]: pins.map((pin) => pin.beachId) } },
+    attributes: ["id", "name", "latitude", "longitude"],
+    include: [
+      { model: BeachLocation, as: "beachLocation", attributes: ["municipality", "district"] }
+    ],
+    order: [["name", "ASC"]]
+  })
+  return beaches.map((beach) => ({
+    beachId: beach.id,
+    beachName: beach.name,
+    latitude: String(beach.latitude),
+    longitude: String(beach.longitude),
+    municipality: beach.beachLocation?.municipality ?? null,
+    district: beach.beachLocation?.district ?? null
+  }))
+}
+
 /**
  * Mapa público de campanhas activas (homepage).
  * Método: GET
  * Rota: /campaigns/public-map
  * Autenticação: não
+ * Resposta: items = praias com campanha activa; beaches = praias sem campanha activa.
  */
 export const getPublicCampaignMapHandler = async (_req, res, next) => {
   try {
     const items = await getPublicCampaignMap()
-    res.json({ items })
+    res.json({ items, beaches: await getBeachesWithoutActiveCampaign(items) })
   } catch (error) {
     passControllerError(error, next, "Error fetching public campaign map")
   }

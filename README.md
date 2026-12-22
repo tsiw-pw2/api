@@ -236,8 +236,8 @@ Base: `http://127.0.0.1:3000`. Começa por **`GET /`**.
 | ---- | ----- |
 | Índice | `GET /` |
 | Auth | `POST /sessions`, `GET/PATCH/DELETE /sessions/current` |
-| Utilizadores | `POST /users`, `GET/PATCH /users/me`, `PATCH .../me/password`, `PATCH .../me/avatar`, admin em `GET/PATCH /users/:id` |
-| Campanhas | `GET/POST /campaigns` + inscrições, comentários, recolhas |
+| Utilizadores | `POST /users`, `GET/PATCH /users/me`, `PATCH .../me/password`, `PATCH .../me/avatar`, `GET .../me/impact` (só presenças confirmadas), `GET .../me/registrations` (histórico), admin em `GET/PATCH /users/:id` |
+| Campanhas | `GET/POST /campaigns` (filtro `beach` por id de praia) + inscrições, comentários, recolhas; `GET /campaigns/public-map` — `items` com campanha activa, `beaches` sem |
 | Catálogo | `/beaches`, `/waste-items`, `/waste-categories` |
 | Dashboard | `GET /dashboards/overview` (singleton; alias `GET /dashboards`) — organizador/admin; `GET /` → `links.dashboards` |
 

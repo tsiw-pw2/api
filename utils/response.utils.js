@@ -170,7 +170,9 @@ export function withResourceLinks(basePath, resource, options = {}) {
 export function meSubResourceLinks() {
   return {
     password: { href: `${USERS_ME_PATH}/password`, method: "PATCH" },
-    avatar: { href: `${USERS_ME_PATH}/avatar`, method: "PATCH" }
+    avatar: { href: `${USERS_ME_PATH}/avatar`, method: "PATCH" },
+    impact: { href: `${USERS_ME_PATH}/impact`, method: "GET" },
+    registrations: { href: `${USERS_ME_PATH}/registrations`, method: "GET" }
   }
 }
 

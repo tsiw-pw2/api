@@ -1,12 +1,12 @@
 import bcrypt from "bcryptjs"
 import multer from "multer"
 import { Op } from "sequelize"
-import { User, Registration, Campaign, Beach, WasteCollection } from "../models/db.config.js"
+import { User, Registration, Campaign, CampaignBeach, Beach, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { attachAuthSession, buildSessionTokenResource, bumpUserTokenVersion, sessionResourceLinks, signAccessToken } from "../utils/auth.js"
 import { notifyPasswordChanged, notifyWelcome } from "../services/email/transactional.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { parsePhoneField, parseProfileBirthDateField, toIsoDateOnly } from "../utils/domain.utils.js"
-import { CAMPAIGNS_BASE, SESSIONS_BASE, USERS_BASE, listResponse, parsePaginationQuery, userSubResourcePath, withCampaignResourceLinks, withEmbeddedCampaignLinks, withMeResourceLinks, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
+import { campaignStatusKey, computeWasteImpactTotals, hasCampaignStarted, parsePhoneField, parseProfileBirthDateField, toIsoDateOnly } from "../utils/domain.utils.js"
+import { CAMPAIGNS_BASE, SESSIONS_BASE, USERS_BASE, USERS_ME_PATH, listResponse, parsePaginationQuery, userSubResourcePath, withCampaignResourceLinks, withEmbeddedCampaignLinks, withMeResourceLinks, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
 import { adminUserItemActions } from "../utils/hypermedia.permissions.js"
 import { deleteCloudinaryAvatar, isCloudinaryAvatarUrlForUser, isStoredCloudinaryAvatarUrl, uploadAvatarBuffer } from "../services/cloudinaryAvatar.service.js"
 
@@ -410,6 +410,105 @@ export const patchMe = async (req, res, next) => {
     res.json(withMeResourceLinks(data, { extraLinks }))
   } catch (error) {
     passControllerError(error, next, "Error updating profile")
+  }
+}
+
+// --- Histórico e impacto próprios ---
+
+/**
+ * Impacto do utilizador autenticado.
+ * Método: GET
+ * Rota: /users/me/impact
+ * Autenticação: sim (Bearer JWT)
+ *
+ * Regras de negócio:
+ * - Só contam campanhas com presença confirmada, já começadas e não canceladas.
+ * - Os resíduos são os totais dessas campanhas: as recolhas não são registadas por pessoa.
+ */
+export const getMyImpact = async (req, res, next) => {
+  try {
+    const rows = await Registration.findAll({
+      where: { userId: req.user.sub, status: 1, attendance: true },
+      attributes: ["id"],
+      include: [
+        {
+          model: Campaign,
+          as: "campaign",
+          required: true,
+          where: { status: { [Op.ne]: 5 } },
+          attributes: ["id", "startDate", "meetingTime"]
+        }
+      ]
+    })
+    const campaignId = rows.map((row) => row.campaign).filter((c) => hasCampaignStarted(c)).map((c) => c.id)
+    const [beachesCount, collections] = await Promise.all([
+      CampaignBeach.count({ where: { campaignId }, distinct: true, col: "beachId" }),
+      WasteCollection.findAll({
+        where: { campaignId },
+        attributes: ["unitQuantity", "actualWeightKg"],
+        include: [
+          {
+            model: Waste,
+            as: "waste",
+            attributes: ["id", "averageWeightGrams"],
+            required: false,
+            include: [{ model: WasteType, as: "wasteType", attributes: ["id", "name"], required: false }]
+          }
+        ]
+      })
+    ])
+    const { totalImpactWeightKg, wasteByType } = computeWasteImpactTotals(collections)
+    res.json({
+      campaignsCount: campaignId.length,
+      beachesCount,
+      totalImpactWeightKg,
+      wasteByType,
+      links: { self: { href: `${USERS_ME_PATH}/impact`, method: "GET" } }
+    })
+  } catch (error) {
+    passControllerError(error, next, "Error fetching impact")
+  }
+}
+
+/**
+ * Histórico de inscrições do utilizador autenticado, da campanha mais recente para a mais antiga.
+ * Método: GET
+ * Rota: /users/me/registrations
+ * Autenticação: sim (Bearer JWT)
+ */
+export const getMyRegistrations = async (req, res, next) => {
+  try {
+    const { offset, limit, page, pageSize } = parsePaginationQuery(req.query ?? {})
+    const { count: total, rows } = await Registration.findAndCountAll({
+      where: { userId: req.user.sub },
+      include: [
+        {
+          model: Campaign,
+          as: "campaign",
+          required: true,
+          attributes: ["id", "title", "startDate", "endDate", "status"]
+        }
+      ],
+      order: [
+        [{ model: Campaign, as: "campaign" }, "startDate", "DESC"],
+        ["id", "ASC"]
+      ],
+      limit,
+      offset
+    })
+    res.json(
+      listResponse(`${USERS_ME_PATH}/registrations`, rows, { page, pageSize, total }, {
+        omitCreate: true,
+        query: req.query,
+        mapItem: (row) => {
+          const dto = toUserRegistrationListItem(row)
+          dto.campaign.statusKey = campaignStatusKey(row.campaign.status)
+          return withRegistrationResourceLinks(row.campaign.id, dto, { self: true })
+        }
+      })
+    )
+  } catch (error) {
+    passControllerError(error, next, "Error fetching registrations")
   }
 }
 

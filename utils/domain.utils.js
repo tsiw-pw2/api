@@ -1,5 +1,5 @@
 import { Op } from "sequelize"
-import { Campaign, Registration, User } from "../models/db.config.js"
+import { Campaign, CampaignBeach, Registration, User } from "../models/db.config.js"
 import { createError, isUuidParam, notFoundError, validationError } from "./error.utils.js"
 
 // --- Distritos: códigos estáveis na API vs. rótulos guardados em localizacao_praia ---
@@ -60,6 +60,12 @@ const STATUS_UI_TO_DB = {
   cancelada: 5
 }
 
+// Chave de estado usada pelos clientes (inverso de STATUS_UI_TO_DB).
+export function campaignStatusKey(dbStatus) {
+  const entry = Object.entries(STATUS_UI_TO_DB).find(([, value]) => value === Number(dbStatus))
+  return entry?.[0] ?? "planeada"
+}
+
 const ALLOWED_SCOPES = new Set(["all", "mine", "organizing", "participating"])
 const ALLOWED_WASTE_UNITS = new Set(["peso", "unit"])
 
@@ -105,6 +111,7 @@ export function parseCampaignListFilters(query) {
     scope: "all",
     statusDbList: null,
     districtCode: null,
+    beachId: null,
     fromDate: null,
     toDate: null,
     searchQuery: null
@@ -126,6 +133,14 @@ export function parseCampaignListFilters(query) {
       throw validationError(["Invalid request"])
     }
     filters.districtCode = districtRaw
+  }
+
+  const beachRaw = query?.beach
+  if (beachRaw != null && beachRaw !== "") {
+    if (!isUuidParam(beachRaw)) {
+      throw validationError(["Invalid request"])
+    }
+    filters.beachId = beachRaw
   }
 
   filters.fromDate = parseIsoDateParam(query?.from)
@@ -162,6 +177,16 @@ export async function buildCampaignListWhere(filters, userId) {
 
   if (filters.districtCode != null) {
     where.districtCode = filters.districtCode
+  }
+
+  if (filters.beachId != null) {
+    const links = await CampaignBeach.findAll({
+      where: { beachId: filters.beachId },
+      attributes: ["campaignId"],
+      raw: true
+    })
+    // Em Op.and para não chocar com o filtro por id dos âmbitos «participating» e «mine».
+    where[Op.and] = [{ id: { [Op.in]: links.map((link) => link.campaignId) } }]
   }
 
   if (filters.fromDate || filters.toDate) {
