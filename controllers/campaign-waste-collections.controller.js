@@ -17,7 +17,7 @@ async function assertCollectionInCampaign(campaignId, collectionId) {
 
 // Limites de validação alinhados com colunas quantidade_unidades e peso_real_kg em recolha_residuo.
 const MAX_UNIT_QUANTITY = 100_000_000
-const MAX_WEIGHT_KG = 1_000_000
+const MAX_WEIGHT_KG = 99_999.999
 
 // Permitir registar recolhas apenas ao organizador da campanha ou administrador (POST).
 async function assertCanInteractWithCampaignCollections(actorId, campaignId) {
@@ -239,10 +239,14 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
       throw validationError(["Invalid request"])
     }
     existing.unitQuantity = nextQty
-    if (weight != null && Number.isFinite(weight)) {
+    if (weight != null || existing.actualWeightKg != null) {
+      // Se só uma das partes foi pesada, a outra entra pela estimativa: senão o seu peso perdia-se.
       const prev =
-        existing.actualWeightKg != null ? Number(existing.actualWeightKg) : 0
-      const nextW = prev + weight
+        existing.actualWeightKg != null
+          ? Number(existing.actualWeightKg)
+          : collectionEstimatedWeightKg({ unitQuantity: nextQty - unitQuantity }, waste)
+      const added = weight ?? collectionEstimatedWeightKg({ unitQuantity }, waste)
+      const nextW = Math.round((prev + added) * 1000) / 1000
       if (nextW > MAX_WEIGHT_KG) {
         throw validationError(["Invalid request"])
       }
@@ -383,7 +387,7 @@ export const getAllWasteCollections = async (req, res, next) => {
  * - Organizador ou admin; inserir ou actualizar por (campanha, praia, resíduo) único.
  *
  * Notas técnicas:
- * - quantidade_unidades obrigatória; actualWeightKg opcional.
+ * - quantidade_unidades obrigatória; actualWeightKg opcional na API (a app móvel exige-o, a web não o envia).
  */
 export const createWasteCollectionHandler = async (req, res, next) => {
   try {

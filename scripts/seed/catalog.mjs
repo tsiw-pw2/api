@@ -1,5 +1,6 @@
 import { Beach, BeachLocation, Waste, WasteType } from "../../models/db.config.js"
 import { IDS } from "./ids.mjs"
+import { WASTE_ADDITIONS } from "./waste-additions.mjs"
 
 /** Praias e resíduos. `organizer2Id` permite usar o catálogo sem a segunda conta de organizador. */
 export async function seedCatalog({ organizer2Id = IDS.users.organizer2 } = {}) {
@@ -125,7 +126,8 @@ export async function seedCatalog({ organizer2Id = IDS.users.organizer2 } = {}) 
   await WasteType.bulkCreate([
     { id: IDS.wasteTypes.plastic, name: "Plástico", createdAt: now, updatedAt: now },
     { id: IDS.wasteTypes.glass, name: "Vidro", createdAt: now, updatedAt: now },
-    { id: IDS.wasteTypes.metal, name: "Metal", createdAt: now, updatedAt: now }
+    { id: IDS.wasteTypes.metal, name: "Metal", createdAt: now, updatedAt: now },
+    ...WASTE_ADDITIONS.map(({ id, name }) => ({ id, name, createdAt: now, updatedAt: now }))
   ])
 
   await Waste.bulkCreate([
@@ -209,6 +211,13 @@ export async function seedCatalog({ organizer2Id = IDS.users.organizer2 } = {}) 
       averageWeightGrams: null,
       createdAt: now,
       updatedAt: now
-    }
+    },
+    ...WASTE_ADDITIONS.map(({ id, waste }) => ({
+      ...waste,
+      wasteTypeId: id,
+      averageWeightGrams: null,
+      createdAt: now,
+      updatedAt: now
+    }))
   ])
 }

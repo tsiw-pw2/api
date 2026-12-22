@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Acrescenta à base de dados as colunas novas (o sync() do arranque só cria tabelas em falta).
+ * Acrescenta à base de dados as colunas novas (o sync() do arranque só cria tabelas em falta)
+ * e os tipos de resíduo que faltam no catálogo.
  * Não apaga nem altera dados. Pode correr-se várias vezes.
  *
  * Uso: pnpm run db:migrate
@@ -8,6 +9,7 @@
 import dotenv from "dotenv"
 import path from "path"
 import { fileURLToPath } from "url"
+import { WASTE_ADDITIONS } from "./seed/waste-additions.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 dotenv.config({ path: path.join(__dirname, "..", ".env") })
@@ -18,6 +20,29 @@ const PROTECTED_DATABASE = "limpeza_praias"
 const COLUMNS = [
   { table: "campanha", column: "vagas", definition: "INT UNSIGNED NULL AFTER estado" }
 ]
+
+// Junta os tipos em falta. Os que já existem ficam como estão, mesmo renomeados ou eliminados na web.
+async function addMissingWaste(sequelize) {
+  const { Op } = await import("sequelize")
+  const { WasteType } = await import("../models/waste_type.model.js")
+  const { Waste } = await import("../models/waste.model.js")
+  await sequelize.transaction(async (transaction) => {
+    const now = new Date()
+    const findOrAdd = async (model, values) => {
+      const existing = await model.findOne({
+        where: { [Op.or]: [{ id: values.id }, { name: values.name }] },
+        paranoid: false,
+        transaction
+      })
+      console.log(`  • ${values.name} ${existing ? "já existe" : "acrescentado"}`)
+      return existing ?? model.create({ ...values, createdAt: now, updatedAt: now }, { transaction })
+    }
+    for (const { waste, ...type } of WASTE_ADDITIONS) {
+      const { id: wasteTypeId } = await findOrAdd(WasteType, type)
+      await findOrAdd(Waste, { ...waste, wasteTypeId })
+    }
+  })
+}
 
 async function main() {
   if ((process.env.DB_NAME ?? "").trim().toLowerCase() === PROTECTED_DATABASE) {
@@ -38,6 +63,7 @@ async function main() {
       await sequelize.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`)
       console.log(`  • ${table}.${column} criada`)
     }
+    await addMissingWaste(sequelize)
     console.log(`✓ Base ${process.env.DB_NAME} actualizada.`)
   } finally {
     await sequelize.close()

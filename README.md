@@ -95,7 +95,7 @@ Para testar a partir do zero: **apaga tudo** e deixa uma conta por cargo (`admin
 pnpm run db:reset-test
 ```
 
-Para acrescentar colunas novas a uma base que já existe (ex.: `campanha.vagas`), **sem apagar dados**:
+Para acrescentar colunas novas (ex.: `campanha.vagas`) e os tipos de resíduo em falta (papel, beatas, redes de pesca, outros) a uma base que já existe, **sem apagar dados**:
 
 ```bash
 pnpm run db:migrate
