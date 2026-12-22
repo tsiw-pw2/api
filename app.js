@@ -10,6 +10,7 @@ import path from "path"
 // Efeito secundário: autenticar e sincronizar a BD antes de montar as rotas.
 import "./models/db.config.js"
 import apiRouter from "./routes/index.js"
+import { UPLOADS_DIR } from "./services/localAvatar.service.js"
 import { SESSIONS_BASE } from "./utils/response.utils.js"
 import { clearActorContextCache } from "./utils/hypermedia.permissions.js"
 
@@ -36,6 +37,14 @@ app.use((req, res, next) => {
   clearActorContextCache()
   next()
 })
+// Fotografias de perfil. A app web está noutra origem, por isso o helmet não as pode restringir.
+app.use(
+  "/uploads",
+  express.static(UPLOADS_DIR, {
+    index: false,
+    setHeaders: (res) => res.set("Cross-Origin-Resource-Policy", "cross-origin").set("X-Content-Type-Options", "nosniff")
+  })
+)
 app.use(globalApiLimiter)
 app.use(apiRouter)
 

@@ -1,5 +1,5 @@
 import express from "express"
-import { getAllCampaigns, createCampaignHandler, getCampaignById, updateCampaignHandler, deleteCampaignHandler, getPublicCampaignHandler, getPublicCampaignMapHandler } from "../controllers/campaigns.controller.js"
+import { getAllCampaigns, createCampaignHandler, getCampaignById, updateCampaignHandler, deleteCampaignHandler, getPublicCampaignCalendarHandler, getPublicCampaignHandler, getPublicCampaignMapHandler } from "../controllers/campaigns.controller.js"
 import { getAllRegistrations, createRegistrationHandler, updateRegistrationHandler } from "../controllers/campaign-registrations.controller.js"
 import { getAllComments, createCommentHandler, updateCommentHandler, deleteCommentHandler } from "../controllers/campaign-comments.controller.js"
 import { getAllWasteCollections, createWasteCollectionHandler, updateWasteCollectionHandler, deleteWasteCollectionHandler } from "../controllers/campaign-waste-collections.controller.js"
@@ -11,6 +11,7 @@ const router = express.Router()
 // Mapa público da homepage — sem autenticação (antes de verifyToken).
 router.get("/public-map", getPublicCampaignMapHandler)
 router.get("/public/:id", getPublicCampaignHandler)
+router.get("/public/:id/calendar.ics", getPublicCampaignCalendarHandler)
 
 // Montagem: todas as rotas abaixo exigem verifyToken (router.use).
 // Ordem: sub-recursos (/registrations, /comments, /waste-collections) antes de GET /:id.

@@ -10,10 +10,12 @@ import { campaignStatusKey, computeWasteImpactTotals, hasCampaignStarted, parseP
 import { CAMPAIGNS_BASE, SESSIONS_BASE, USERS_BASE, USERS_ME_PATH, listResponse, parsePaginationQuery, userSubResourcePath, withCampaignResourceLinks, withEmbeddedCampaignLinks, withMeResourceLinks, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
 import { adminUserItemActions } from "../utils/hypermedia.permissions.js"
 import { deleteCloudinaryAvatar, isCloudinaryAvatarUrlForUser, isStoredCloudinaryAvatarUrl, uploadAvatarBuffer } from "../services/cloudinaryAvatar.service.js"
+import { deleteLocalAvatar, isCloudinaryConfigured, isLocalAvatarForUser, saveLocalAvatar } from "../services/localAvatar.service.js"
 
 // --- Avatar (Cloudinary + validação de ficheiro) ---
 
 async function removeStoredAvatarAsset(userId, avatarUrl) {
+  if (isLocalAvatarForUser(avatarUrl, userId)) return deleteLocalAvatar(avatarUrl)
   if (!avatarUrl || !isStoredCloudinaryAvatarUrl(avatarUrl)) return
   await deleteCloudinaryAvatar(userId)
 }
@@ -241,10 +243,10 @@ function isNonEmptyEmail(value) {
 }
 
 function isValidAvatarUrlInput(raw, userId) {
-  return isCloudinaryAvatarUrlForUser(raw, userId)
+  return isCloudinaryAvatarUrlForUser(raw, userId) || isLocalAvatarForUser(raw, userId)
 }
 
-// Validar assinatura do ficheiro e enviar buffer para Cloudinary; gravar URL segura em avatar_url.
+// Validar assinatura do ficheiro e enviar buffer para Cloudinary; gravar URL segura em avatar_url. Sem Cloudinary, fica no disco.
 async function validateAndApplyUploadedAvatarFile(userId, user, file) {
   const buffer = file.buffer
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
@@ -253,6 +255,12 @@ async function validateAndApplyUploadedAvatarFile(userId, user, file) {
   const head = buffer.subarray(0, Math.min(buffer.length, 16))
   if (!isAllowedAvatarImageMagic(head)) {
     throw validationError(["Invalid avatar file"])
+  }
+  if (!isCloudinaryConfigured()) {
+    const previous = user.avatarUrl
+    user.avatarUrl = await saveLocalAvatar(userId, file)
+    await removeStoredAvatarAsset(userId, previous)
+    return
   }
   try {
     const result = await uploadAvatarBuffer(userId, buffer)

@@ -900,7 +900,7 @@ export async function getPublicCampaignMap() {
     const statusKey = editStatusKeyFromDbStatus(campaign.status)
     for (const beach of campaign.beaches ?? []) {
       const loc = beach.beachLocation
-      campaignsByBeach.set(beach.id, (campaignsByBeach.get(beach.id) ?? 0) + 1)
+      campaignsByBeach.set(beach.id, [...(campaignsByBeach.get(beach.id) ?? []), campaign])
       const pin = {
         beachId: beach.id,
         beachName: beach.name,
@@ -928,7 +928,22 @@ export async function getPublicCampaignMap() {
     }
   }
 
-  return Array.from(pinByBeachId.values(), (pin) => ({ ...pin, campaignsCount: campaignsByBeach.get(pin.beachId) }))
+  return Array.from(pinByBeachId.values(), (pin) => {
+    const active = campaignsByBeach.get(pin.beachId)
+    return {
+      ...pin,
+      campaignsCount: active.length,
+      // As outras campanhas da mesma praia, para o visitante também as poder abrir.
+      otherCampaigns: active
+        .filter((campaign) => campaign.id !== pin.campaignId)
+        .map((campaign) => ({
+          campaignId: campaign.id,
+          title: campaign.title,
+          startDate: toIsoDateString(campaign.startDate),
+          meetingTime: toShortTime(campaign.meetingTime)
+        }))
+    }
+  })
 }
 
 // Lugares ocupados por campanha, numa só consulta.
@@ -969,6 +984,42 @@ export const getPublicCampaignHandler = async (req, res, next) => {
     })
   } catch (error) {
     passControllerError(error, next, "Error fetching public campaign")
+  }
+}
+
+const escapeIcs = (text) => String(text).replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n")
+const icsDateTime = (date, time) => `${date.replaceAll("-", "")}T${time.replace(":", "")}00`
+
+/**
+ * Evento de calendário (iCalendar) de uma campanha pública: no telemóvel abre "Adicionar ao calendário".
+ * Método: GET
+ * Rota: /campaigns/public/:id/calendar.ics
+ * Autenticação: não
+ */
+export const getPublicCampaignCalendarHandler = async (req, res, next) => {
+  try {
+    if (!isUuidParam(req.params.id)) throw validationError({ id: ["Invalid campaign id"] })
+    const data = await getCampaignDetails(req.params.id, null)
+    if (data.editStatus === "planeada") throw notFoundError("Campaign", req.params.id)
+    const startTime = data.meetingTime?.slice(0, 5) ?? "09:00"
+    const endTime = data.endTime?.slice(0, 5) ?? `${String(Math.min(Number(startTime.slice(0, 2)) + 3, 23)).padStart(2, "0")}:${startTime.slice(3)}`
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Mariva//Limpezas de praia//PT",
+      "BEGIN:VEVENT",
+      `UID:${data.id}@mariva`,
+      `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d{3}/g, "")}`,
+      `DTSTART;TZID=Europe/Lisbon:${icsDateTime(data.startDate, startTime)}`,
+      `DTEND;TZID=Europe/Lisbon:${icsDateTime(data.endDate, endTime)}`,
+      `SUMMARY:${escapeIcs(data.title)}`,
+      `LOCATION:${escapeIcs([data.meetingLocation, data.beaches[0]?.name].filter(Boolean).join(", "))}`,
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ]
+    res.type("text/calendar; charset=utf-8").set("Content-Disposition", 'inline; filename="mariva.ics"').send(lines.join("\r\n") + "\r\n")
+  } catch (error) {
+    passControllerError(error, next, "Error building campaign calendar")
   }
 }
 
