@@ -2,6 +2,7 @@ import { sequelize } from "../../models/sequelize.js"
 
 const TABLES = [
   "refresh_token",
+  "envio_recolha",
   "recolha_residuo",
   "comentario",
   "inscricao",

@@ -1,4 +1,4 @@
-import { Beach, Campaign, CampaignBeach, User, Waste, WasteCollection } from "../models/db.config.js"
+import { sequelize, Beach, Campaign, CampaignBeach, User, Waste, WasteCollection, WasteSubmission } from "../models/db.config.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
 import { assertCanAccessCampaignWasteData, collectionEstimatedWeightKg, hasCampaignStarted } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
@@ -20,8 +20,8 @@ const MAX_UNIT_QUANTITY = 100_000_000
 const MAX_WEIGHT_KG = 99_999.999
 
 // Permitir registar recolhas apenas ao organizador da campanha ou administrador (POST).
-async function assertCanInteractWithCampaignCollections(actorId, campaignId) {
-  const campaign = await Campaign.findByPk(campaignId)
+async function assertCanInteractWithCampaignCollections(actorId, campaignId, transaction) {
+  const campaign = await Campaign.findByPk(campaignId, { transaction })
   if (!campaign) {
     throw notFoundError("Campaign")
   }
@@ -30,7 +30,7 @@ async function assertCanInteractWithCampaignCollections(actorId, campaignId) {
     return campaign
   }
 
-  const user = await User.findByPk(actorId, { attributes: ["isAdmin"] })
+  const user = await User.findByPk(actorId, { attributes: ["isAdmin"], transaction })
   if (user?.isAdmin) {
     return campaign
   }
@@ -141,6 +141,8 @@ export async function listWasteCollectionsForCampaign(
 // Carregar uma recolha da BD e devolver como formato da API mapeado (releitura após create/update).
 async function loadCollectionMapped(id) {
   const w = await WasteCollection.findByPk(id, {
+    // Um reenvio pode chegar depois de a recolha ter sido eliminada: já foi tratado, não é um erro.
+    paranoid: false,
     include: [
       { model: Beach, as: "beach", attributes: ["id", "name"] },
       { model: Waste, as: "waste", attributes: ["id", "name"] },
@@ -156,12 +158,46 @@ async function loadCollectionMapped(id) {
 }
 
 // Registar ou actualizar quantidades de resíduos recolhidos numa praia da campanha (inserir ou actualizar por campanha+praia+resíduo).
+// Com body.clientId (app móvel), repetir o mesmo envio devolve o registo sem voltar a somar.
 export async function createWasteCollectionForCampaign(campaignId, actorId, body) {
   if (!isUuidParam(campaignId)) {
     throw validationError(["Invalid id"])
   }
+  const collectionId = await sequelize.transaction((transaction) =>
+    saveWasteCollection(campaignId, actorId, body, transaction)
+  )
+  return loadCollectionMapped(collectionId)
+}
 
-  const campaign = await assertCanInteractWithCampaignCollections(actorId, campaignId)
+// Devolve o id do registo onde as quantidades ficaram.
+async function saveWasteCollection(campaignId, actorId, body, transaction) {
+  // Bloqueia a campanha: dois envios ao mesmo tempo somam um a seguir ao outro.
+  await Campaign.findByPk(campaignId, { attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE })
+  const campaign = await assertCanInteractWithCampaignCollections(actorId, campaignId, transaction)
+
+  const clientId = body.clientId ?? null
+  if (clientId != null) {
+    if (!isUuidParam(clientId)) {
+      throw validationError(["Invalid request"])
+    }
+    const sent = await WasteSubmission.findByPk(clientId, { transaction })
+    if (sent) {
+      if (sent.userId !== actorId) {
+        throw validationError(["Invalid request"])
+      }
+      return sent.collectionId
+    }
+  }
+  const markSent = async (collectionId) => {
+    if (clientId != null) {
+      await WasteSubmission.create(
+        { id: clientId, userId: actorId, collectionId, createdAt: new Date() },
+        { transaction }
+      )
+    }
+    return collectionId
+  }
+
   if (!hasCampaignStarted(campaign)) {
     throw createError({
       status: 400,
@@ -190,19 +226,20 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
 
   // A praia tem de estar associada à campanha via campanha_praia.
   const link = await CampaignBeach.findOne({
-    where: { campaignId, beachId }
+    where: { campaignId, beachId },
+    transaction
   })
 
   if (!link) {
     throw validationError(["Invalid request"])
   }
 
-  const waste = await Waste.findByPk(wasteId)
+  const waste = await Waste.findByPk(wasteId, { transaction })
   if (!waste) {
     throw validationError(["Invalid request"])
   }
 
-  const beach = await Beach.findByPk(beachId)
+  const beach = await Beach.findByPk(beachId, { transaction })
   if (!beach) {
     throw validationError(["Invalid request"])
   }
@@ -210,7 +247,8 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
   // Incluir registos eliminados logicamente para permitir reactivar registo apagado (único por campanha_id + praia_id + residuo_id).
   const existing = await WasteCollection.findOne({
     where: { campaignId, beachId, wasteId },
-    paranoid: false
+    paranoid: false,
+    transaction
   })
 
   const weight =
@@ -230,8 +268,8 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
       existing.actualWeightKg =
         weight != null && Number.isFinite(weight) && weight <= MAX_WEIGHT_KG ? weight : null
       existing.recordedByUserId = actorId
-      await existing.save()
-      return loadCollectionMapped(existing.id)
+      await existing.save({ transaction })
+      return markSent(existing.id)
     }
     // Inserir ou actualizar: somar unidades ao registo existente (campanha + praia + resíduo únicos).
     const nextQty = existing.unitQuantity + unitQuantity
@@ -252,8 +290,8 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
       }
       existing.actualWeightKg = nextW
     }
-    await existing.save()
-    return loadCollectionMapped(existing.id)
+    await existing.save({ transaction })
+    return markSent(existing.id)
   }
 
   const now = new Date()
@@ -267,9 +305,9 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
       weight != null && Number.isFinite(weight) && weight <= MAX_WEIGHT_KG ? weight : null,
     createdAt: now,
     updatedAt: now
-  })
+  }, { transaction })
 
-  return loadCollectionMapped(row.id)
+  return markSent(row.id)
 }
 
 // Actualizar unidades ou peso efectivo de um registo de recolha existente (PATCH parcial).
@@ -388,6 +426,7 @@ export const getAllWasteCollections = async (req, res, next) => {
  *
  * Notas técnicas:
  * - quantidade_unidades obrigatória; actualWeightKg opcional na API (a app móvel exige-o, a web não o envia).
+ * - clientId opcional (UUID): identifica o envio, para o repetir sem duplicar.
  */
 export const createWasteCollectionHandler = async (req, res, next) => {
   try {

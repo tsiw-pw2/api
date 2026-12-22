@@ -95,6 +95,12 @@ Para testar a partir do zero: **apaga tudo** e deixa uma conta por cargo (`admin
 pnpm run db:reset-test
 ```
 
+Para os testes manuais da app (`README_TESTES.md`, na pasta principal), **sem apagar o que existe**: campanhas em todas as situações, praias de norte a sul e contas de teste. Correr outra vez repõe-nos com datas de hoje; com `-- --remove` retira-os:
+
+```bash
+pnpm run db:seed-test-data
+```
+
 Para acrescentar colunas novas (ex.: `campanha.vagas`) e os tipos de resíduo em falta (papel, beatas, redes de pesca, outros) a uma base que já existe, **sem apagar dados**:
 
 ```bash
@@ -237,7 +243,7 @@ Base: `http://127.0.0.1:3000`. Começa por **`GET /`**.
 | Índice | `GET /` |
 | Auth | `POST /sessions`, `GET/PATCH/DELETE /sessions/current` |
 | Utilizadores | `POST /users`, `GET/PATCH /users/me`, `PATCH .../me/password`, `PATCH .../me/avatar`, `GET .../me/impact` (só presenças confirmadas), `GET .../me/registrations` (histórico), admin em `GET/PATCH /users/:id` |
-| Campanhas | `GET/POST /campaigns` (filtro `beach` por id de praia) + inscrições, comentários, recolhas; `GET /campaigns/public-map` — `items` com campanha activa, `beaches` sem |
+| Campanhas | `GET/POST /campaigns` (filtro `beach` por id de praia) + inscrições, comentários, recolhas; `POST .../waste-collections` aceita `clientId` (UUID do envio): repetir o mesmo não volta a somar (tabela `envio_recolha`); `GET /campaigns/public-map` — `items` com campanha activa, `beaches` sem |
 | Catálogo | `/beaches`, `/waste-items`, `/waste-categories` |
 | Dashboard | `GET /dashboards/overview` (singleton; alias `GET /dashboards`) — organizador/admin; `GET /` → `links.dashboards` |
 
