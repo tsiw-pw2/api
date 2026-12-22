@@ -98,6 +98,40 @@ function meetingLocationFromDraft(information) {
   return t.length > 255 ? t.slice(0, 255) : t
 }
 
+// Campos opcionais: só entram no resultado os que vierem no pedido (a web não os envia).
+function parseOptionalCampaignFields(body, meetingTime, sameDay) {
+  const values = {}
+  if (body.meetingLocation !== undefined) {
+    const place = typeof body.meetingLocation === "string" ? body.meetingLocation.trim() : ""
+    if (!place || place.length > 255) throw validationError({ meetingLocation: ["Invalid meeting location"] })
+    values.meetingLocation = place
+  }
+  if (body.endTime !== undefined) {
+    const time = body.endTime === null || body.endTime === "" ? null : formatMeetingTimeForDb(String(body.endTime))
+    if (time !== null && !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) throw validationError({ endTime: ["Invalid end time"] })
+    if (time !== null && sameDay && time <= meetingTime) throw validationError({ endTime: ["End time must be after the start"] })
+    values.endTime = time
+  }
+  if (body.whatToBring !== undefined) {
+    const items = body.whatToBring ?? []
+    if (!Array.isArray(items) || items.some((item) => typeof item !== "string" || !item.trim() || item.includes(","))) {
+      throw validationError({ whatToBring: ["Invalid list"] })
+    }
+    const text = items.map((item) => item.trim()).join(",")
+    if (text.length > 255) throw validationError({ whatToBring: ["List too long"] })
+    values.whatToBring = text || null
+  }
+  return values
+}
+
+function toShortTime(value) {
+  return value ? String(value).slice(0, 5) : null
+}
+
+function whatToBringList(campaign) {
+  return campaign.whatToBring ? campaign.whatToBring.split(",") : []
+}
+
 // Vagas do pedido: undefined = campo não enviado; null ou vazio = sem limite.
 function parseVacancies(raw) {
   if (raw === undefined) return undefined
@@ -279,6 +313,7 @@ export async function createCampaign(actorUserId, body) {
   }
 
   const vacancies = parseVacancies(body.vacancies) ?? null
+  const extras = parseOptionalCampaignFields(body, meetingTime, startDate === endDate)
 
   // Criar campanha e ligações às praias numa transação atómica.
   const row = await sequelize.transaction(async (t) => {
@@ -289,6 +324,7 @@ export async function createCampaign(actorUserId, body) {
         description: information.length > 0 ? information : null,
         meetingLocation: meetingLocationFromDraft(information),
         meetingTime,
+        ...extras,
         startDate,
         endDate,
         status: statusDb,
@@ -388,6 +424,7 @@ export async function updateCampaign(actorUserId, campaignId, body) {
   }
 
   const vacancies = parseVacancies(body.vacancies)
+  const extras = parseOptionalCampaignFields(body, meetingTime, startDate === endDate)
 
   await sequelize.transaction(async (transaction) => {
     // Mesmo bloqueio das inscrições: ninguém entra enquanto o limite muda.
@@ -407,9 +444,13 @@ export async function updateCampaign(actorUserId, campaignId, body) {
 
     // O local de encontro vem das informações; se elas não mudaram, manter o que está guardado.
     if (body.information !== undefined && information !== (campaign.description ?? "").trim()) {
+      // Um local indicado à parte não se perde quando só muda a descrição.
+      if (campaign.meetingLocation === meetingLocationFromDraft(campaign.description)) {
+        campaign.meetingLocation = meetingLocationFromDraft(information)
+      }
       campaign.description = information.length > 0 ? information : null
-      campaign.meetingLocation = meetingLocationFromDraft(information)
     }
+    campaign.set(extras)
     campaign.title = title
     campaign.meetingTime = meetingTime
     campaign.startDate = startDate
@@ -547,6 +588,7 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
 
   const [
     registrationsCount,
+    attendedCount,
     pendingRegistrationsCount,
     commentsCount,
     wasteCollectionsCount,
@@ -555,6 +597,7 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     viewerRegistration
   ] = await Promise.all([
     countOccupiedVacancies(campaignId),
+    Registration.count({ where: { campaignId, status: 1, attendance: true } }),
     Registration.count({ where: { campaignId, status: 0 } }),
     Comment.count({ where: commentsCountWhere }),
     WasteCollection.count({ where: wasteWhere }),
@@ -589,6 +632,7 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
   const metrics = {
     beachesCount: beaches.length,
     registrationsCount,
+    attendedCount,
     pendingRegistrationsCount,
     commentsCount: campaign.status === 4 ? commentsCount : 0,
     wasteCollectionsCount,
@@ -598,14 +642,6 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     totalImpactWeightKg: wasteImpact.totalImpactWeightKg,
     wasteByType: wasteImpact.wasteByType
   }
-
-  const mt = campaign.meetingTime
-  const meetingTimeStr =
-    mt == null || mt === ""
-      ? null
-      : String(mt).length >= 5
-        ? String(mt).slice(0, 5)
-        : String(mt)
 
   const canSeeOrganizerContact =
     Boolean(viewerUserId && campaign.organizerId === viewerUserId) || isAdminViewer
@@ -624,7 +660,9 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     title: campaign.title,
     description: campaign.description,
     meetingLocation: campaign.meetingLocation,
-    meetingTime: meetingTimeStr,
+    meetingTime: toShortTime(campaign.meetingTime),
+    endTime: toShortTime(campaign.endTime),
+    whatToBring: whatToBringList(campaign),
     startDate: toIsoDateString(campaign.startDate),
     endDate: toIsoDateString(campaign.endDate),
     districtCode: campaign.districtCode ?? null,
@@ -849,17 +887,20 @@ function pickCloserCampaign(existing, candidate) {
 export async function getPublicCampaignMap() {
   const campaigns = await Campaign.findAll({
     where: { status: ACTIVE_MAP_STATUSES },
-    attributes: ["id", "title", "startDate", "endDate", "status"],
+    attributes: ["id", "title", "startDate", "endDate", "meetingTime", "meetingLocation", "status", "vacancies"],
     include: [PUBLIC_MAP_BEACH_INCLUDE],
     order: [["startDate", "ASC"]]
   })
 
+  const enrolled = await countEnrolledByCampaign(campaigns.map((campaign) => campaign.id))
   const pinByBeachId = new Map()
+  const campaignsByBeach = new Map()
 
   for (const campaign of campaigns) {
     const statusKey = editStatusKeyFromDbStatus(campaign.status)
     for (const beach of campaign.beaches ?? []) {
       const loc = beach.beachLocation
+      campaignsByBeach.set(beach.id, (campaignsByBeach.get(beach.id) ?? 0) + 1)
       const pin = {
         beachId: beach.id,
         beachName: beach.name,
@@ -871,7 +912,12 @@ export async function getPublicCampaignMap() {
         title: campaign.title,
         startDate: toIsoDateString(campaign.startDate),
         endDate: toIsoDateString(campaign.endDate),
-        status: statusKey
+        status: statusKey,
+        meetingTime: toShortTime(campaign.meetingTime),
+        meetingLocation: campaign.meetingLocation,
+        vacancies: campaign.vacancies ?? null,
+        registrationsCount: enrolled.get(campaign.id) ?? 0,
+        hasStarted: hasCampaignStarted(campaign)
       }
       const existing = pinByBeachId.get(beach.id)
       if (!existing) {
@@ -882,7 +928,48 @@ export async function getPublicCampaignMap() {
     }
   }
 
-  return Array.from(pinByBeachId.values())
+  return Array.from(pinByBeachId.values(), (pin) => ({ ...pin, campaignsCount: campaignsByBeach.get(pin.beachId) }))
+}
+
+// Lugares ocupados por campanha, numa só consulta.
+async function countEnrolledByCampaign(campaignId) {
+  if (campaignId.length === 0) return new Map()
+  const rows = await Registration.count({ where: { campaignId, status: [0, 1] }, group: ["campaignId"] })
+  return new Map(rows.map((row) => [row.campaignId ?? row.campanha_id, row.count]))
+}
+
+/**
+ * Detalhe público de uma campanha, para decidir antes de ter conta.
+ * Método: GET
+ * Rota: /campaigns/public/:id
+ * Autenticação: não
+ * Não inclui contactos nem quem está inscrito. Campanhas planeadas não são públicas.
+ */
+export const getPublicCampaignHandler = async (req, res, next) => {
+  try {
+    if (!isUuidParam(req.params.id)) throw validationError({ id: ["Invalid campaign id"] })
+    const data = await getCampaignDetails(req.params.id, null)
+    if (data.editStatus === "planeada") throw notFoundError("Campaign", req.params.id)
+    res.json({
+      id: data.id,
+      title: data.title,
+      description: data.description,
+      meetingLocation: data.meetingLocation,
+      meetingTime: data.meetingTime,
+      endTime: data.endTime,
+      whatToBring: data.whatToBring,
+      startDate: data.startDate,
+      endDate: data.endDate,
+      editStatus: data.editStatus,
+      vacancies: data.vacancies,
+      registrationsCount: data.metrics.registrationsCount,
+      hasStarted: data.hasStarted,
+      organizerName: data.organizer?.name ?? null,
+      beaches: data.beaches
+    })
+  } catch (error) {
+    passControllerError(error, next, "Error fetching public campaign")
+  }
 }
 
 // Restantes praias do catálogo, sem campanha activa, para o mapa da app.

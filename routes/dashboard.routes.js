@@ -1,6 +1,6 @@
 import express from "express"
-import { getDashboard } from "../controllers/dashboard.controller.js"
-import { verifyToken } from "../middlewares/auth.middlewares.js"
+import { getAttention, getDashboard } from "../controllers/dashboard.controller.js"
+import { requireRole, verifyToken } from "../middlewares/auth.middlewares.js"
 
 const router = express.Router()
 
@@ -9,6 +9,7 @@ const router = express.Router()
 
 router.use(verifyToken)
 router.get("/overview", getDashboard)
+router.get("/attention", requireRole("admin"), getAttention)
 router.get("/", getDashboard)
 
 export default router

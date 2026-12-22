@@ -83,6 +83,12 @@ User.init(
       defaultValue: true,
       field: "receber_emails"
     },
+    deletedAt: {
+      // Conta eliminada pela própria pessoa: os dados pessoais são apagados e a linha fica para o histórico
+      type: DataTypes.DATE,
+      allowNull: true,
+      field: "eliminada_em"
+    },
     createdAt: {
       type: DataTypes.DATE,
       allowNull: false,

@@ -2,6 +2,7 @@ import express from "express"
 import rateLimit from "express-rate-limit"
 import {
   createUser,
+  deleteMe,
   getMe,
   getMyImpact,
   getMyRegistrations,
@@ -52,6 +53,7 @@ router.patch(
   patchMeAvatar
 )
 router.patch("/me", verifyToken, patchMe)
+router.delete("/me", passwordChangeLimiter, verifyToken, deleteMe)
 
 router.get("/", verifyToken, requireRole("admin"), getAllUsers)
 router.get("/:id/registrations", verifyToken, requireRole("admin"), getUserRegistrations)

@@ -6,6 +6,7 @@ import campaignsRoutes from "./campaigns.routes.js"
 import wasteCategoriesRoutes from "./waste-categories.routes.js"
 import wasteItemsRoutes from "./waste-items.routes.js"
 import dashboardRoutes from "./dashboard.routes.js"
+import organizerRequestsRoutes from "./organizer-requests.routes.js"
 import { optionalVerifyToken } from "../middlewares/auth.middlewares.js"
 import { clearActorContextCache } from "../utils/hypermedia.permissions.js"
 import { apiRootResource } from "../utils/response.utils.js"
@@ -27,5 +28,6 @@ router.use("/dashboards", dashboardRoutes)
 router.use("/campaigns", campaignsRoutes)
 router.use("/waste-categories", wasteCategoriesRoutes)
 router.use("/waste-items", wasteItemsRoutes)
+router.use("/organizer-requests", organizerRequestsRoutes)
 
 export default router

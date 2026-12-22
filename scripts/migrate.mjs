@@ -18,7 +18,10 @@ dotenv.config({ path: path.join(__dirname, "..", ".env") })
 const PROTECTED_DATABASE = "limpeza_praias"
 
 const COLUMNS = [
-  { table: "campanha", column: "vagas", definition: "INT UNSIGNED NULL AFTER estado" }
+  { table: "campanha", column: "vagas", definition: "INT UNSIGNED NULL AFTER estado" },
+  { table: "campanha", column: "hora_fim", definition: "TIME NULL AFTER hora_encontro" },
+  { table: "campanha", column: "o_que_levar", definition: "VARCHAR(255) NULL" },
+  { table: "utilizador", column: "eliminada_em", definition: "DATETIME NULL" }
 ]
 
 // Junta os tipos em falta. Os que já existem ficam como estão, mesmo renomeados ou eliminados na web.

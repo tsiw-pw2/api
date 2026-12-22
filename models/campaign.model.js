@@ -35,6 +35,17 @@ Campaign.init(
       allowNull: true,
       field: "hora_encontro"
     },
+    endTime: {
+      type: DataTypes.TIME,
+      allowNull: true,
+      field: "hora_fim"
+    },
+    whatToBring: {
+      // Lista separada por vírgulas, na ordem em que o organizador a escolheu
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      field: "o_que_levar"
+    },
     startDate: {
       type: DataTypes.DATEONLY,
       allowNull: false,

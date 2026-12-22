@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs"
+import crypto from "node:crypto"
 import multer from "multer"
 import { Op } from "sequelize"
-import { User, Registration, Campaign, CampaignBeach, Beach, Waste, WasteCollection, WasteType } from "../models/db.config.js"
+import { sequelize, User, Registration, RefreshToken, OrganizerRequest, Campaign, CampaignBeach, Beach, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { attachAuthSession, buildSessionTokenResource, bumpUserTokenVersion, sessionResourceLinks, signAccessToken } from "../utils/auth.js"
 import { notifyPasswordChanged, notifyWelcome } from "../services/email/transactional.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
@@ -49,6 +50,13 @@ function isAllowedAvatarImageMagic(buf) {
 }
 const MAX_BLOCK_REASON_LENGTH = 2000
 const BCRYPT_ROUNDS = 10
+// Filtros da listagem de contas: um administrador que também organiza conta só como administrador.
+const USER_GROUPS = {
+  volunteer: { isAdmin: false, isOrganizer: false },
+  organizer: { isAdmin: false, isOrganizer: true },
+  admin: { isAdmin: true },
+  blocked: { isBlocked: true }
+}
 const USER_ROLES = new Set(["volunteer", "organizer", "admin"])
 
 // --- Papéis e formato da API de perfil ---
@@ -113,7 +121,7 @@ export const createUser = async (req, res, next) => {
     // Verificar email duplicado; mensagem genérica para não revelar contas existentes.
     const existing = await User.findOne({ where: { email } })
     if (existing) {
-      return next(validationError({ credentials: ["Unable to create account"] }))
+      return next(validationError({ credentials: ["Unable to create account"], code: ["email_in_use"] }))
     }
 
     const hash = await bcrypt.hash(password, BCRYPT_ROUNDS)
@@ -185,7 +193,8 @@ function toProfileDto(user) {
     isBlocked: user.isBlocked,
     blockedReason: user.blockedReason ?? null,
     blockedAt: user.blockedAt ? user.blockedAt.toISOString() : null,
-    receiveEmailNotifications: user.receiveEmailNotifications !== false
+    receiveEmailNotifications: user.receiveEmailNotifications !== false,
+    createdAt: user.createdAt ? user.createdAt.toISOString() : null
   }
 }
 
@@ -428,9 +437,12 @@ export const patchMe = async (req, res, next) => {
  * Regras de negócio:
  * - Só contam campanhas com presença confirmada, já começadas e não canceladas.
  * - Os resíduos são os totais dessas campanhas: as recolhas não são registadas por pessoa.
+ * - Com ?year=AAAA contam só as campanhas começadas nesse ano.
  */
 export const getMyImpact = async (req, res, next) => {
   try {
+    const year = req.query?.year
+    if (year !== undefined && !/^\d{4}$/.test(String(year))) throw validationError({ year: ["Invalid year"] })
     const rows = await Registration.findAll({
       where: { userId: req.user.sub, status: 1, attendance: true },
       attributes: ["id"],
@@ -439,7 +451,10 @@ export const getMyImpact = async (req, res, next) => {
           model: Campaign,
           as: "campaign",
           required: true,
-          where: { status: { [Op.ne]: 5 } },
+          where: {
+            status: { [Op.ne]: 5 },
+            ...(year ? { startDate: { [Op.between]: [`${year}-01-01`, `${year}-12-31`] } } : {})
+          },
           attributes: ["id", "startDate", "meetingTime"]
         }
       ]
@@ -544,6 +559,77 @@ export const patchMePassword = async (req, res, next) => {
 }
 
 /**
+ * Eliminar a própria conta.
+ * Método: DELETE
+ * Rota: /users/me
+ * Autenticação: sim (Bearer JWT), com a palavra-passe no corpo
+ *
+ * Regras de negócio:
+ * - Quem tem campanhas por terminar tem de as terminar ou eliminar primeiro; o último administrador não sai.
+ * - As inscrições em campanhas por começar são canceladas e libertam a vaga.
+ * - Os dados pessoais são apagados; presenças e recolhas ficam nos totais das campanhas, sem nome.
+ */
+export const deleteMe = async (req, res, next) => {
+  try {
+    const password = typeof req.body?.password === "string" ? req.body.password : ""
+    const previousAvatar = await sequelize.transaction(async (transaction) => {
+      // Todos os administradores ficam bloqueados: dois não podem sair ao mesmo tempo.
+      const admins = await User.findAll({
+        where: { isAdmin: true, isBlocked: false, deletedAt: null }, attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE
+      })
+      const user = await User.findByPk(req.user.sub, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!user || !password || !(await bcrypt.compare(password, user.passwordHash))) {
+        throw createError({ status: 400, description: "A palavra-passe não está certa.", errors: { password: ["Invalid password"] } })
+      }
+      if (await Campaign.count({ where: { organizerId: user.id, status: { [Op.lt]: 4 } }, transaction })) {
+        throw createError({
+          status: 409,
+          description: "Tens limpezas por terminar. Termina-as ou elimina-as antes de saíres.",
+          errors: { code: ["has_open_campaigns"] }
+        })
+      }
+      if (user.isAdmin && admins.every((admin) => admin.id === user.id)) {
+        throw createError({ status: 409, description: "És a única pessoa a administrar. Escolhe outra antes de saíres.", errors: { code: ["last_admin"] } })
+      }
+
+      const registrations = await Registration.findAll({
+        where: { userId: user.id, status: [0, 1] },
+        include: [{ model: Campaign, as: "campaign", required: true, attributes: ["id", "startDate", "meetingTime"] }],
+        transaction
+      })
+      const upcoming = registrations.filter((row) => !hasCampaignStarted(row.campaign)).map((row) => row.id)
+      await Registration.update({ status: 2 }, { where: { id: upcoming }, transaction })
+      await OrganizerRequest.destroy({ where: { userId: user.id }, transaction })
+      await RefreshToken.destroy({ where: { userId: user.id }, transaction })
+
+      const { avatarUrl } = user
+      await user.update({
+        name: "Conta eliminada",
+        email: `eliminado-${user.id}@mariva.invalid`,
+        phone: null,
+        birthDate: null,
+        avatarUrl: null,
+        blockedReason: null,
+        passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), BCRYPT_ROUNDS),
+        isAdmin: false,
+        isOrganizer: false,
+        isBlocked: false,
+        blockedAt: null,
+        receiveEmailNotifications: false,
+        tokenVersion: Number(user.tokenVersion ?? 0) + 1,
+        deletedAt: new Date()
+      }, { transaction })
+      return avatarUrl
+    })
+    // A fotografia está fora da base de dados: se falhar, a conta já foi eliminada na mesma.
+    await removeStoredAvatarAsset(req.user.sub, previousAvatar).catch((error) => console.error("Error removing avatar", error))
+    res.status(204).send()
+  } catch (error) {
+    passControllerError(error, next, "Error deleting account")
+  }
+}
+
+/**
  * Actualizar avatar por carregamento multiparte ou URL Cloudinary.
  * Método: PATCH
  * Rota: /users/me/avatar
@@ -584,6 +670,7 @@ export const patchMeAvatar = async (req, res, next) => {
  *
  * Regras de negócio:
  * - Paginação padrão; filtro opcional papel=volunteer (utilizadores com inscrições).
+ * - Opcionais: q (nome ou email) e group=volunteer|organizer|admin|blocked (cargo ou bloqueio actual).
  *
  * Notas técnicas:
  * - Listagem sem ligações de criação (create); cada item expõe acções admin via hipermedia.
@@ -599,7 +686,17 @@ export const getAllUsers = async (req, res, next) => {
     }
     const volunteerOnly = typeof roleRaw === "string" && roleRaw.trim().toLowerCase() === "volunteer"
 
-    const where = {}
+    const where = { deletedAt: null }
+    const group = req.query?.group
+    if (group != null && group !== "") {
+      if (!Object.hasOwn(USER_GROUPS, group)) return next(validationError({ group: ["Invalid group"] }))
+      Object.assign(where, USER_GROUPS[group])
+    }
+    const q = typeof req.query?.q === "string" ? req.query.q.trim().slice(0, 100) : ""
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`
+      where[Op.or] = [{ name: { [Op.like]: like } }, { email: { [Op.like]: like } }]
+    }
     if (volunteerOnly) {
       // Filtrar apenas utilizadores com pelo menos uma inscrição em campanha.
       const registrationRows = await Registration.findAll({
@@ -628,7 +725,8 @@ export const getAllUsers = async (req, res, next) => {
       limit,
       offset
     })
-    const items = rows.map((u) => toAdminUserRow(u))
+    const activity = await listActivity(rows.map((u) => u.id))
+    const items = rows.map((u) => ({ ...toAdminUserRow(u), ...activity(u.id) }))
     res.json(
       listResponse(USERS_BASE, items, { page, pageSize, total: count }, {
         updateMethod: "PATCH",
@@ -735,20 +833,48 @@ async function findAdminUserById(userId) {
   return user
 }
 
+// Presenças confirmadas e pedido para organizar por decidir, de todas as contas de uma página da listagem.
+async function listActivity(userId) {
+  const [attendances, requests] = await Promise.all([
+    Registration.findAll({
+      where: { userId, status: 1, attendance: true },
+      attributes: ["userId", [sequelize.fn("COUNT", sequelize.col("id")), "total"]],
+      group: ["userId"],
+      raw: true
+    }),
+    OrganizerRequest.findAll({ where: { userId, status: 0 }, attributes: ["userId"], raw: true })
+  ])
+  const attended = new Map(attendances.map((row) => [row.userId, Number(row.total)]))
+  const pending = new Set(requests.map((row) => row.userId))
+  return (id) => ({ attendedCount: attended.get(id) ?? 0, hasPendingRequest: pending.has(id) })
+}
+
+// Praias diferentes em que a pessoa teve presença confirmada.
+async function countAttendedBeaches(userId) {
+  const rows = await Registration.findAll({ where: { userId, status: 1, attendance: true }, attributes: ["campaignId"], raw: true })
+  return CampaignBeach.count({ where: { campaignId: rows.map((row) => row.campaignId) }, distinct: true, col: "beachId" })
+}
+
 // Agregar métricas de actividade do utilizador para a vista admin.
 async function userActivityMetrics(userId) {
-  const [registrationsCount, organizedCampaignsCount, wasteCollectionsCount, beachesCreatedCount] =
+  const [registrationsCount, organizedCampaignsCount, wasteCollectionsCount, beachesCreatedCount, attendedCount, missedCount, attendedBeachesCount] =
     await Promise.all([
       Registration.count({ where: { userId } }),
       Campaign.count({ where: { organizerId: userId } }),
       WasteCollection.count({ where: { recordedByUserId: userId } }),
-      Beach.count({ where: { createdByUserId: userId } })
+      Beach.count({ where: { createdByUserId: userId } }),
+      Registration.count({ where: { userId, status: 1, attendance: true } }),
+      Registration.count({ where: { userId, status: 1, attendance: false } }),
+      countAttendedBeaches(userId)
     ])
   return {
     registrationsCount,
     organizedCampaignsCount,
     wasteCollectionsCount,
-    beachesCreatedCount
+    beachesCreatedCount,
+    attendedCount,
+    missedCount,
+    attendedBeachesCount
   }
 }
 

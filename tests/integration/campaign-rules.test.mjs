@@ -131,13 +131,14 @@ describe("regras das campanhas", () => {
     assert.equal((await call("post", `/campaigns/${id}/waste-collections`, "org", collection)).status, 201)
   })
 
-  it("o local de encontro só muda quando as informações mudam", async () => {
+  it("o local de encontro segue as informações, a não ser que tenha sido indicado à parte", async () => {
     const id = await createCampaign(beachId)
-    await Campaign.update({ meetingLocation: "Entrada norte" }, { where: { id } })
-    await edit(id, { title: "Outro título" })
-    assert.equal((await details(id)).meetingLocation, "Entrada norte")
     await edit(id, { information: "Entrada sul" })
     assert.equal((await details(id)).meetingLocation, "Entrada sul")
+    await edit(id, { meetingLocation: "Entrada norte" })
+    await edit(id, { title: "Outro título" })
+    await edit(id, { information: "Traz luvas" })
+    assert.equal((await details(id)).meetingLocation, "Entrada norte")
   })
 
   it("praia usada numa campanha não se elimina; nomes repetidos são aceites", async () => {

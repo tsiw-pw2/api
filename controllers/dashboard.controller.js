@@ -1,5 +1,5 @@
 import { Op } from "sequelize"
-import { Beach, Campaign, CampaignBeach, Waste, WasteCollection, WasteType } from "../models/db.config.js"
+import { sequelize, Beach, Campaign, CampaignBeach, OrganizerRequest, Registration, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { roleFromUser, roleHasCapability } from "../middlewares/auth.middlewares.js"
 import { User } from "../models/db.config.js"
 import { createError, passControllerError } from "../utils/error.utils.js"
@@ -132,7 +132,7 @@ async function buildDashboardOverview() {
   ] = await Promise.all([
     Campaign.count({ where: { deletedAt: null } }),
     Beach.count({ where: { deletedAt: null } }),
-    User.count(),
+    User.count({ where: { deletedAt: null } }),
     Campaign.count({ where: { deletedAt: null, status: 4 } }),
     WasteCollection.findAll({
       where: { deletedAt: null },
@@ -241,6 +241,56 @@ function buildDashboardResource(overview) {
     id: "overview",
     ...overview,
     links
+  }
+}
+
+/**
+ * O que espera por um administrador: pedidos para organizar, limpezas terminadas sem resíduos e limpezas lotadas.
+ * Inclui os totais da plataforma por tipo de resíduo.
+ * Método: GET
+ * Rota: /dashboards/attention
+ * Autenticação: sim (Bearer JWT, papel admin)
+ */
+export const getAttention = async (_req, res, next) => {
+  try {
+    const today = toIsoDateOnly(new Date())
+    const summary = (campaign) => ({ id: campaign.id, title: campaign.title, startDate: toIsoDateOnly(campaign.startDate) })
+    const [requests, finished, withWaste, limited, enrolled, collections, campaignCount, beachCount, userCount] = await Promise.all([
+      OrganizerRequest.findAll({ where: { status: 0 }, attributes: ["id", "groupName"], order: [["createdAt", "ASC"]] }),
+      Campaign.findAll({
+        where: { [Op.or]: [{ status: 4 }, { status: [1, 2, 3], endDate: { [Op.lt]: today } }] },
+        attributes: ["id", "title", "startDate"],
+        order: [["startDate", "DESC"]]
+      }),
+      WasteCollection.findAll({ attributes: ["campaignId"], group: ["campaignId"], raw: true }),
+      Campaign.findAll({
+        where: { status: 1, vacancies: { [Op.ne]: null }, startDate: { [Op.gte]: today } },
+        attributes: ["id", "title", "startDate", "vacancies"],
+        order: [["startDate", "ASC"]]
+      }),
+      Registration.findAll({
+        where: { status: [0, 1] },
+        attributes: ["campaignId", [sequelize.fn("COUNT", sequelize.col("id")), "total"]],
+        group: ["campaignId"],
+        raw: true
+      }),
+      WasteCollection.findAll({ attributes: ["unitQuantity", "actualWeightKg"], include: DASHBOARD_WASTE_INCLUDE }),
+      Campaign.count(),
+      Beach.count(),
+      User.count({ where: { deletedAt: null } })
+    ])
+    const weighed = new Set(withWaste.map((row) => row.campaignId))
+    const occupied = new Map(enrolled.map((row) => [row.campaignId, Number(row.total)]))
+    const { totalImpactWeightKg, wasteByType } = computeWasteImpactTotals(collections)
+    res.json({
+      organizerRequests: { total: requests.length, groupNames: requests.map((row) => row.groupName) },
+      withoutWaste: finished.filter((campaign) => !weighed.has(campaign.id)).map(summary),
+      full: limited.filter((campaign) => (occupied.get(campaign.id) ?? 0) >= campaign.vacancies).map(summary),
+      totals: { campaignCount, beachCount, userCount, totalImpactWeightKg, wasteByType },
+      links: { self: { href: `${DASHBOARD_BASE}/attention`, method: "GET" } }
+    })
+  } catch (error) {
+    passControllerError(error, next, "Error fetching attention summary")
   }
 }
 
