@@ -242,9 +242,10 @@ export async function withCampaignResourceLinksForActor(resource, actor, options
     options.campaign ??
     (id != null ? { id, organizerId: resource.organizerId ?? options.organizerId } : null)
   const itemActions = campaignItemActions(actor, campaignRow)
-  const subAllowed = id != null ? await campaignSubresourceActions(actor, id) : {}
-  const selfRegistration =
-    id != null && actor ? await registrationCollectionCreateAllowed(actor, id) : false
+  const [subAllowed, selfRegistration] = await Promise.all([
+    id != null ? campaignSubresourceActions(actor, id) : {},
+    id != null && actor ? registrationCollectionCreateAllowed(actor, id) : false
+  ])
   const extra =
     id != null
       ? campaignSubResourceLinks(id, { ...subAllowed, selfRegistration })

@@ -541,13 +541,12 @@ function resolveViewerCanPostComment(campaign, viewerUserId, isAdminViewer, view
 
 // Devolver o detalhe da campanha com métricas agregadas e contexto do visitante.
 export async function getCampaignDetails(campaignId, viewerUserId) {
-  const viewer =
+  // Em paralelo: com a base de dados na rede, cada ida e volta conta.
+  const viewerQuery =
     typeof viewerUserId === "string" && isUuidParam(viewerUserId)
-      ? await User.findByPk(viewerUserId, { attributes: ["isAdmin"] })
+      ? User.findByPk(viewerUserId, { attributes: ["isAdmin"] })
       : null
-  const isAdminViewer = Boolean(viewer?.isAdmin)
-
-  const campaign = await Campaign.findByPk(campaignId, {
+  const campaignQuery = Campaign.findByPk(campaignId, {
     include: [
       { model: User, as: "organizer", attributes: ["id", "name", "email", "phone", "entityName", "entityEmail"] },
       {
@@ -564,6 +563,8 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
       }
     ]
   })
+  const [viewer, campaign] = await Promise.all([viewerQuery, campaignQuery])
+  const isAdminViewer = Boolean(viewer?.isAdmin)
 
   if (!campaign) {
     throw notFoundError("Campaign")
@@ -610,7 +611,8 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     wasteCollectionsCount,
     totalWasteUnits,
     wasteRowsForMetrics,
-    viewerRegistration
+    viewerRegistration,
+    enrollCheck
   ] = await Promise.all([
     countOccupiedVacancies(campaignId),
     Registration.count({ where: { campaignId, status: 1, attendance: true } }),
@@ -623,7 +625,11 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
       attributes: ["unitQuantity", "actualWeightKg"],
       include: WASTE_METRICS_INCLUDE
     }),
-    resolveViewerRegistration(campaignId, viewerUserId)
+    resolveViewerRegistration(campaignId, viewerUserId),
+    // Hipermedia: indicador para a interface saber se pode mostrar acção de auto-inscrição.
+    viewerQuery
+      ? loadActorContext(viewerUserId).then((actor) => evaluateRegistrationCollectionCreate(actor, campaignId))
+      : null
   ])
 
   const wasteImpact = computeWasteImpactTotals(wasteRowsForMetrics)
@@ -635,15 +641,8 @@ export async function getCampaignDetails(campaignId, viewerUserId) {
     viewerRegistration
   )
 
-  // Hipermedia: indicador para a interface saber se pode mostrar acção de auto-inscrição.
-  let viewerCanEnroll = false
-  let viewerEnrollBlockReason = null
-  if (typeof viewerUserId === "string" && isUuidParam(viewerUserId)) {
-    const actor = await loadActorContext(viewerUserId)
-    const enrollCheck = await evaluateRegistrationCollectionCreate(actor, campaignId)
-    viewerCanEnroll = enrollCheck.allowed
-    viewerEnrollBlockReason = enrollCheck.reason
-  }
+  const viewerCanEnroll = enrollCheck?.allowed ?? false
+  const viewerEnrollBlockReason = enrollCheck?.reason ?? null
 
   const metrics = {
     beachesCount: beaches.length,
