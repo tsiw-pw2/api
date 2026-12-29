@@ -160,7 +160,11 @@ export async function rotateAuthSession(req, res) {
     throw createError(403, "Account blocked")
   }
   // Rotação atómica: invalidar o token de actualização usado antes de emitir um novo par cookie + JWT.
-  await row.update({ revokedAt: new Date() })
+  // A condição revokedAt: null garante que, com pedidos em simultâneo, só um consegue renovar.
+  const [revoked] = await RefreshToken.update({ revokedAt: new Date() }, { where: { id: row.id, revokedAt: null } })
+  if (revoked === 0) {
+    throw createError(401, "Invalid credentials")
+  }
   const newRaw = await createRefreshTokenRecord(user.id)
   setRefreshCookie(res, newRaw)
   return signAccessToken(user)
@@ -250,7 +254,7 @@ export async function authenticateUser(email, password) {
   if (user.isBlocked) {
     const reason =
       typeof user.blockedReason === "string" && user.blockedReason.trim().length > 0
-        ? user.blockedReason.trim()
+        ? `A tua conta está bloqueada. Motivo: ${user.blockedReason.trim()}`
         : "Account blocked"
     throw createError(403, reason)
   }

@@ -56,6 +56,8 @@ function applyRoleToUser(user, role) {
   user.isOrganizer = false
 }
 
+const emailInUseError = () => validationError({ credentials: ["Unable to create account"], code: ["email_in_use"] })
+
 /**
  * Registar conta de voluntário.
  * Método: POST
@@ -78,7 +80,7 @@ export const createUser = async (req, res, next) => {
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : ""
     const password = typeof body.password === "string" ? body.password : ""
 
-    if (!name || !email || password.length < 8) {
+    if (!name || name.length > 150 || !email || password.length < 8) {
       return next(validationError({ credentials: ["Invalid name, email or password"] }))
     }
 
@@ -93,7 +95,7 @@ export const createUser = async (req, res, next) => {
     // Verificar email duplicado; mensagem genérica para não revelar contas existentes.
     const existing = await User.findOne({ where: { email } })
     if (existing) {
-      return next(validationError({ credentials: ["Unable to create account"], code: ["email_in_use"] }))
+      return next(emailInUseError())
     }
 
     const hash = await bcrypt.hash(password, BCRYPT_ROUNDS)
@@ -123,6 +125,8 @@ export const createUser = async (req, res, next) => {
     res.status(201).location(`${USERS_BASE}/${user.id}`).json(resource)
     notifyWelcome({ userId: user.id, userName: user.name })
   } catch (error) {
+    // Dois registos ao mesmo tempo passam ambos a verificação; a unicidade na BD trava o segundo.
+    if (error?.name === "SequelizeUniqueConstraintError") return next(emailInUseError())
     passControllerError(error, next, "Error creating user")
   }
 }
@@ -710,7 +714,8 @@ export const getAllUsers = async (req, res, next) => {
     const { count, rows } = await User.findAndCountAll({
       where,
       attributes: { exclude: ["passwordHash"] },
-      order: [["createdAt", "DESC"]],
+      // O id desempata contas criadas no mesmo segundo, para não se repetirem entre páginas.
+      order: [["createdAt", "DESC"], ["id", "ASC"]],
       limit,
       offset
     })
