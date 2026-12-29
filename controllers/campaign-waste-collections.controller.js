@@ -1,6 +1,6 @@
 import { sequelize, Beach, Campaign, CampaignBeach, User, Waste, WasteCollection, WasteSubmission } from "../models/db.config.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { assertCanAccessCampaignWasteData, collectionEstimatedWeightKg, hasCampaignStarted } from "../utils/domain.utils.js"
+import { actorHasCampaignManagementPrivilege, assertCanAccessCampaignWasteData, collectionEstimatedWeightKg, hasCampaignStarted, hasConfirmedRegistration } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
 import { loadActorContext, wasteCollectionCollectionCreateAllowed, wasteCollectionItemActions } from "../utils/hypermedia.permissions.js"
 
@@ -19,47 +19,33 @@ async function assertCollectionInCampaign(campaignId, collectionId) {
 const MAX_UNIT_QUANTITY = 100_000_000
 const MAX_WEIGHT_KG = 99_999.999
 
-// Permitir registar recolhas apenas ao organizador da campanha ou administrador (POST).
-async function assertCanInteractWithCampaignCollections(actorId, campaignId, transaction) {
-  const campaign = await Campaign.findByPk(campaignId, { transaction })
-  if (!campaign) {
-    throw notFoundError("Campaign")
+// Quem gere a campanha regista sempre; quem tem a inscrição confirmada, só enquanto a limpeza não for dada por terminada.
+async function assertCanRecordCollection(actorId, campaign, transaction) {
+  if (await actorHasCampaignManagementPrivilege(actorId, campaign)) {
+    return
   }
-
-  if (campaign.organizerId === actorId) {
-    return campaign
+  if (!(await hasConfirmedRegistration(actorId, campaign.id, transaction))) {
+    throw createError(403, "Forbidden")
   }
-
-  const user = await User.findByPk(actorId, { attributes: ["isAdmin"], transaction })
-  if (user?.isAdmin) {
-    return campaign
+  if (campaign.status === 4) {
+    throw createError({
+      status: 409,
+      description: "Esta limpeza já terminou. Fala com quem organiza para acertar os pesos.",
+      errors: { code: ["campaign_completed"] }
+    })
   }
-
-  throw createError(403, "Forbidden")
 }
 
-// Verificar permissão para alterar ou eliminar um registo de recolha (PATCH/DELETE).
-// Ordem: organizador → admin → autor do registo → inscrito pendente/confirmado.
+// Alterar ou eliminar um registo (PATCH/DELETE): só quem gere a campanha. O mesmo registo soma os pesos
+// de várias pessoas, por isso quem o criou não o pode apagar sozinho.
 async function assertCanModifyCollection(actorId, collection) {
   const campaign = await Campaign.findByPk(collection.campaignId)
   if (!campaign) {
     throw notFoundError("Campaign")
   }
-
-  if (campaign.organizerId === actorId) {
-    return
+  if (!(await actorHasCampaignManagementPrivilege(actorId, campaign))) {
+    throw createError(403, "Forbidden")
   }
-
-  const user = await User.findByPk(actorId, { attributes: ["isAdmin"] })
-  if (user?.isAdmin) {
-    return
-  }
-
-  if (collection.recordedByUserId === actorId) {
-    return
-  }
-
-  throw createError(403, "Forbidden")
 }
 
 // Mapear registo Sequelize (recolha_residuo + praia + resíduo + autor) para o formato JSON da API.
@@ -172,8 +158,10 @@ export async function createWasteCollectionForCampaign(campaignId, actorId, body
 // Devolve o id do registo onde as quantidades ficaram.
 async function saveWasteCollection(campaignId, actorId, body, transaction) {
   // Bloqueia a campanha: dois envios ao mesmo tempo somam um a seguir ao outro.
-  await Campaign.findByPk(campaignId, { attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE })
-  const campaign = await assertCanInteractWithCampaignCollections(actorId, campaignId, transaction)
+  const campaign = await Campaign.findByPk(campaignId, { transaction, lock: transaction.LOCK.UPDATE })
+  if (!campaign) {
+    throw notFoundError("Campaign")
+  }
 
   const clientId = body.clientId ?? null
   if (clientId != null) {
@@ -188,6 +176,7 @@ async function saveWasteCollection(campaignId, actorId, body, transaction) {
       return sent.collectionId
     }
   }
+  await assertCanRecordCollection(actorId, campaign, transaction)
   const markSent = async (collectionId) => {
     if (clientId != null) {
       await WasteSubmission.create(
@@ -198,6 +187,13 @@ async function saveWasteCollection(campaignId, actorId, body, transaction) {
     return collectionId
   }
 
+  if (campaign.status === 5) {
+    throw createError({
+      status: 409,
+      description: "Esta limpeza foi cancelada. Não dá para registar resíduos.",
+      errors: { code: ["campaign_cancelled"] }
+    })
+  }
   if (!hasCampaignStarted(campaign)) {
     throw createError({
       status: 400,
@@ -213,7 +209,7 @@ async function saveWasteCollection(campaignId, actorId, body, transaction) {
   if (
     !beachId ||
     !wasteId ||
-    !Number.isFinite(unitQuantity) ||
+    !Number.isInteger(unitQuantity) ||
     unitQuantity < 1 ||
     unitQuantity > MAX_UNIT_QUANTITY
   ) {
@@ -325,7 +321,7 @@ export async function updateWasteCollectionRecord(collectionId, actorId, body) {
 
   if (body.unitQuantity !== undefined) {
     const n = Number(body.unitQuantity)
-    if (!Number.isFinite(n) || n < 1 || n > MAX_UNIT_QUANTITY) {
+    if (!Number.isInteger(n) || n < 1 || n > MAX_UNIT_QUANTITY) {
       throw validationError(["Invalid request"])
     }
     collection.unitQuantity = n

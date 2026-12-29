@@ -207,6 +207,9 @@ export function campaignSubResourceLinks(campaignId, allowed = {}) {
   if (allowed.wasteCollections) {
     links.wasteCollections = { href: `${base}/waste-collections`, method: "GET" }
   }
+  if (allowed.recordWaste) {
+    links.recordWaste = { href: `${base}/waste-collections`, method: "POST" }
+  }
   if (allowed.selfRegistration) {
     links.selfRegistration = { href: `${base}/registrations`, method: "POST" }
   }

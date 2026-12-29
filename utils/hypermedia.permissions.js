@@ -3,7 +3,7 @@ import { Op } from "sequelize"
 import { Campaign, Registration, User } from "../models/db.config.js"
 import { roleHasCapability } from "../middlewares/auth.middlewares.js"
 import { createError } from "./error.utils.js"
-import { assertCanAccessCampaignParticipantData, assertCanAccessCampaignWasteData, countOccupiedVacancies, hasCampaignStarted, isCampaignFull, isCampaignOpenForSelfEnrollment, isEligibleForCampaignEnrollment } from "./domain.utils.js"
+import { assertCanAccessCampaignParticipantData, assertCanAccessCampaignWasteData, countOccupiedVacancies, hasCampaignStarted, hasConfirmedRegistration, isCampaignFull, isCampaignOpenForSelfEnrollment, isEligibleForCampaignEnrollment } from "./domain.utils.js"
 
 const actorContextCache = new Map()
 
@@ -61,22 +61,16 @@ export async function campaignSubresourceActions(actor, campaignId) {
     extra.registrations = true
   }
 
-  // Comentários só disponíveis após campanha concluída (estado 4).
-  if (campaign.status === 4) {
-    try {
-      await assertCanAccessCampaignParticipantData(actor.actorId, campaignId)
-      extra.comments = true
-    } catch {
-      /* sem acesso */
-    }
-  }
-
-  try {
-    await assertCanAccessCampaignWasteData(actor.actorId, campaignId)
-    extra.wasteCollections = true
-  } catch {
-    /* sem acesso */
-  }
+  const hasAccess = (check) => check.then(() => true, () => false)
+  const [comments, recordWaste, wasteCollections] = await Promise.all([
+    // Comentários só disponíveis após campanha concluída (estado 4).
+    campaign.status === 4 && hasAccess(assertCanAccessCampaignParticipantData(actor.actorId, campaignId)),
+    wasteCollectionCollectionCreateAllowed(actor, campaignId),
+    hasAccess(assertCanAccessCampaignWasteData(actor.actorId, campaignId))
+  ])
+  if (comments) extra.comments = true
+  if (recordWaste) extra.recordWaste = true
+  if (wasteCollections) extra.wasteCollections = true
 
   return extra
 }
@@ -250,19 +244,13 @@ export async function commentCollectionCreateAllowed(actor, campaignId) {
   return Boolean(reg)
 }
 
-// --- Recolha de resíduos: registo limitado a organizador/admin; edição pelo autor ou gestor ---
+// --- Recolha de resíduos: registo por quem gere ou tem a inscrição confirmada; edição só por quem gere ---
 
 export function wasteCollectionItemActions(actor, collection, campaign) {
   const actions = { self: true }
   if (!actor || !collection || !campaign) return actions
 
   if (isOrgOrAdmin(actor, campaign)) {
-    actions.update = true
-    actions.delete = true
-    return actions
-  }
-
-  if (collection.recordedByUserId === actor.actorId) {
     actions.update = true
     actions.delete = true
     return actions
@@ -275,12 +263,13 @@ export async function wasteCollectionCollectionCreateAllowed(actor, campaignId) 
   if (!actor?.actorId || !campaignId) return false
 
   const campaign = await Campaign.findByPk(campaignId, {
-    attributes: ["id", "organizerId"]
+    attributes: ["id", "organizerId", "status", "startDate", "meetingTime"]
   })
-  if (!campaign) return false
+  if (!campaign || campaign.status === 5 || !hasCampaignStarted(campaign)) return false
+  if (isOrgOrAdmin(actor, campaign)) return true
 
-  // Registar recolhas: apenas organizador da campanha ou administrador.
-  return isOrgOrAdmin(actor, campaign)
+  // Quem tem a inscrição confirmada regista até a limpeza ser dada por terminada.
+  return campaign.status !== 4 && hasConfirmedRegistration(actor.actorId, campaignId)
 }
 
 // --- Praia: gestão reservada a admin e organizador ---

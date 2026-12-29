@@ -18,7 +18,7 @@ async function login(email) {
 }
 
 describe("permissões de recolhas de resíduos", () => {
-  it("voluntário inscrito não pode registar recolha (403)", async () => {
+  it("voluntário com a inscrição confirmada regista recolha (201)", async () => {
     const token = await login(VOLUNTEER1_EMAIL)
 
     const detail = await request(app)
@@ -38,7 +38,7 @@ describe("permissões de recolhas de resíduos", () => {
         unitQuantity: 1
       })
 
-    assert.equal(res.status, 403)
+    assert.equal(res.status, 201)
   })
 
   it("organizador pode registar recolha (201)", async () => {

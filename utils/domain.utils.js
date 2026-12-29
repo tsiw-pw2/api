@@ -662,6 +662,16 @@ export async function assertCanAccessCampaignParticipantData(actorUserId, campai
   throw createError(403, "Forbidden")
 }
 
+// Inscrição confirmada (estado 1) nesta campanha.
+export async function hasConfirmedRegistration(userId, campaignId, transaction) {
+  const reg = await Registration.findOne({
+    where: { campaignId, userId, status: 1 },
+    attributes: ["id"],
+    transaction
+  })
+  return Boolean(reg)
+}
+
 // Garantir acesso a recolhas de resíduos (organizador, admin ou inscrito confirmado).
 export async function assertCanAccessCampaignWasteData(actorUserId, campaignId) {
   const campaign = await campaignForActorAccess(actorUserId, campaignId)
@@ -669,11 +679,7 @@ export async function assertCanAccessCampaignWasteData(actorUserId, campaignId) 
     return campaign
   }
   // Recolhas exigem inscrição confirmada (estado 1), não apenas pendente.
-  const reg = await Registration.findOne({
-    where: { campaignId, userId: actorUserId, status: 1 },
-    attributes: ["id"]
-  })
-  if (reg) {
+  if (await hasConfirmedRegistration(actorUserId, campaignId)) {
     return campaign
   }
   throw createError(403, "Forbidden")
