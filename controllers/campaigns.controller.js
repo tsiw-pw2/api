@@ -215,7 +215,7 @@ export async function listCampaigns(pagination, filters, userId) {
   const rows = await Campaign.findAll({
     where,
     include: [CAMPAIGN_LIST_BEACHES_INCLUDE],
-    order: [["startDate", "DESC"]],
+    order: [["startDate", filters.soonestFirst ? "ASC" : "DESC"], ["id", "ASC"]],
     limit,
     offset
   })
@@ -720,6 +720,7 @@ function missingCampaignPatchFields(body) {
  *
  * Regras de negócio:
  * - Filtros: scope, status (estado), district (código), beach (id), datas, pesquisa q.
+ * - Ordem: da data mais distante para a mais próxima; com order=soonest, ao contrário.
  * - Visibilidade e links dependem do papel do utilizador autenticado (hipermedia estrito).
  *
  * Notas técnicas:

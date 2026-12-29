@@ -120,7 +120,8 @@ export function parseCampaignListFilters(query) {
     beachId: null,
     fromDate: null,
     toDate: null,
-    searchQuery: null
+    searchQuery: null,
+    soonestFirst: false
   }
 
   const scopeRaw = query?.scope
@@ -154,6 +155,14 @@ export function parseCampaignListFilters(query) {
 
   if (filters.fromDate && filters.toDate && filters.fromDate > filters.toDate) {
     throw validationError(["Invalid request"])
+  }
+
+  const orderRaw = query?.order
+  if (orderRaw != null && orderRaw !== "") {
+    if (orderRaw !== "soonest") {
+      throw validationError(["Invalid request"])
+    }
+    filters.soonestFirst = true
   }
 
   const qRaw = query?.q
