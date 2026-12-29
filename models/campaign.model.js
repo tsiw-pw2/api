@@ -58,7 +58,7 @@ Campaign.init(
     },
     status: {
       // Usar estes valores de estado: 0=planeada, 1=aberta inscrições, 2=encerrada, 3=em progresso, 4=concluída, 5=cancelada
-      type: DataTypes.TINYINT.UNSIGNED,
+      type: DataTypes.SMALLINT.UNSIGNED,
       allowNull: false,
       defaultValue: 0,
       field: "estado"

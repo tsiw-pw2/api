@@ -1,7 +1,8 @@
 import { Op } from "sequelize"
 import { Beach, BeachLocation, Campaign, CampaignBeach, User } from "../models/db.config.js"
 import { conflictError, createError, passControllerError, missingFieldsValidationError, notFoundError, validationError, mapSequelizeError, collectMissingStringFields, isUuidParam } from "../utils/error.utils.js"
-import { buildBeachListWhere, districtCodeFromLabel, districtLabelFromCode, escapeLikePattern, parseBeachListFilters } from "../utils/domain.utils.js"
+import { buildBeachListWhere, districtCodeFromLabel, districtLabelFromCode, parseBeachListFilters } from "../utils/domain.utils.js"
+import { contains } from "../utils/search.utils.js"
 import { BEACHES_BASE, listResponse, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
 import { beachCollectionCreateAllowed, beachItemActions, loadActorContext } from "../utils/hypermedia.permissions.js"
 
@@ -136,9 +137,8 @@ export const getAllBeaches = async (req, res, next) => {
     let municipalityLocationIds = []
     // Pesquisa q: nome na praia OU município em localizacao_praia (duas fontes reunidas em buildBeachListWhere).
     if (filters.searchQuery) {
-      const pattern = `%${escapeLikePattern(filters.searchQuery)}%`
       const rows = await BeachLocation.findAll({
-        where: { municipality: { [Op.like]: pattern } },
+        where: contains(BeachLocation, "municipality", filters.searchQuery),
         attributes: ["id"],
         raw: true
       })

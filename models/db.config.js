@@ -1,5 +1,5 @@
 // Agregar modelos, testar ligação e sincronizar a BD — separado de sequelize.js para quebrar imports circulares.
-import { sequelize } from "./sequelize.js"
+import { isPostgres, sequelize } from "./sequelize.js"
 import { User } from "./user.model.js"
 import { BeachLocation } from "./beach_location.model.js"
 import { Beach } from "./beach.model.js"
@@ -28,6 +28,13 @@ try {
   process.exit(1)
 }
 
+// O Supabase publica as tabelas numa API própria. Com RLS e sem políticas, só esta API (dona das tabelas) lhes acede.
+async function closePublicAccess() {
+  for (const { tableName } of Object.values(sequelize.models)) {
+    await sequelize.query(`ALTER TABLE "${tableName}" ENABLE ROW LEVEL SECURITY`)
+  }
+}
+
 // Criar tabelas em falta conforme os modelos.
 // alter:true duplica índices UNIQUE no MySQL — só activar com DB_SYNC_ALTER=1 se souberes o que fazes.
 try {
@@ -36,6 +43,7 @@ try {
       ? { alter: true }
       : {}
   await sequelize.sync(syncOptions)
+  if (isPostgres) await closePublicAccess()
   console.log("All models were synchronized successfully.")
 } catch (error) {
   console.error("Error synchronizing models:", error)

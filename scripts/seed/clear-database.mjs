@@ -1,4 +1,4 @@
-import { sequelize } from "../../models/sequelize.js"
+import { isPostgres, sequelize } from "../../models/sequelize.js"
 
 const TABLES = [
   "refresh_token",
@@ -17,6 +17,10 @@ const TABLES = [
 
 /** Apaga todos os dados das tabelas da aplicação (mantém o esquema). */
 export async function clearDatabase() {
+  if (isPostgres) {
+    await sequelize.query(`TRUNCATE TABLE ${TABLES.map((table) => `"${table}"`).join(", ")} CASCADE`)
+    return
+  }
   await sequelize.query("SET FOREIGN_KEY_CHECKS = 0")
   try {
     for (const table of TABLES) {

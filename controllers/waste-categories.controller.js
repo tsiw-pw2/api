@@ -1,4 +1,5 @@
 import { passControllerError, missingFieldsValidationError, validationError, isUuidParam, collectMissingStringFields, mapSequelizeError, conflictError, notFoundError } from "../utils/error.utils.js"
+import { sameText } from "../utils/search.utils.js"
 import { WASTE_CATEGORIES_BASE, listResponse, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
 import { loadActorContext, wasteCategoryActions, wasteCategoryCollectionCreateAllowed } from "../utils/hypermedia.permissions.js"
 import { Waste, WasteType } from "../models/db.config.js"
@@ -67,7 +68,7 @@ async function fetchWasteCategoryById(id) {
 async function createWasteCategoryRecord(body) {
   const { name } = parseCategoryNameBody(body ?? {})
   const existing = await WasteType.findOne({
-    where: { name },
+    where: sameText(WasteType, "name", name),
     paranoid: true,
     attributes: ["id"]
   })
@@ -92,7 +93,7 @@ async function updateWasteCategoryRecord(id, body) {
   }
   if (name !== row.name) {
     const taken = await WasteType.findOne({
-      where: { name },
+      where: sameText(WasteType, "name", name),
       paranoid: true,
       attributes: ["id"]
     })

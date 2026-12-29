@@ -1,6 +1,6 @@
 # API — Limpeza de Praias
 
-Backend **REST** (Express + Sequelize + MySQL). Ponto de entrada: [`app.js`](app.js).
+Backend **REST** (Express + Sequelize, com MySQL ou Postgres/Supabase). Ponto de entrada: [`app.js`](app.js).
 
 Guia completo para correr API + Web: [README na raiz](../README.md).
 
@@ -31,7 +31,7 @@ Utils principais: `error.utils.js`, `response.utils.js`, `hypermedia.permissions
 
 - Node.js 20+
 - pnpm
-- MySQL 8.x (ou MariaDB compatível com `utf8mb4`)
+- MySQL 8.x (ou MariaDB compatível com `utf8mb4`), ou um projeto no Supabase
 - Base de dados vazia `limpeza_praias` (ver [_database/README.md](../_database/README.md))
 
 ### 2. Instalar e configurar
@@ -48,7 +48,9 @@ Editar `.env` com os valores do ambiente. Variáveis obrigatórias:
 | -------- | ----- |
 | `JWT_SECRET` | ≥ 32 caracteres |
 | `REFRESH_TOKEN_SECRET` | ≥ 32 caracteres |
-| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Ligação MySQL |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Ligação à base de dados |
+| `DB_DIALECT` | `mysql` (por defeito) ou `postgres` |
+| `DB_SSL` | `1` para o Supabase |
 | `CLIENT_URL` | URL do frontend (ex.: `http://localhost:5173`) — usada no CORS |
 | `CLOUDINARY_*` | Avatares de perfil (`PATCH /users/me/avatar`) |
 | `SEED_DEFAULT_PASSWORD` | Password das contas demo (por defeito `Demo2026!`) |
@@ -58,6 +60,26 @@ Criar a base de dados (se ainda não existir):
 ```bash
 mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS limpeza_praias CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 ```
+
+#### Usar o Supabase
+
+1. No Supabase, cria um projeto na região da Europa e guarda a palavra-passe da base de dados.
+2. No botão **Connect**, escolhe **Session pooler**. Funciona em redes só com IPv4, ao contrário da ligação direta.
+3. Copia os valores para o `.env`:
+
+| Variável | Valor |
+| -------- | ----- |
+| `DB_DIALECT` | `postgres` |
+| `DB_HOST` | O endereço que acaba em `pooler.supabase.com` |
+| `DB_PORT` | `5432` |
+| `DB_USER` | `postgres.` seguido da referência do projeto |
+| `DB_PASSWORD` | A palavra-passe da base de dados |
+| `DB_NAME` | `postgres` |
+| `DB_SSL` | `1` |
+
+4. Arranca a API uma vez: cria as tabelas. Para dados de demonstração, corre `pnpm run db:reset-test` e `pnpm run db:seed-test-data`. **Apagam tudo o que lá estiver.**
+
+As tabelas ficam com Row Level Security ligado e sem políticas: a API pública do Supabase não mostra nada, e só esta API lê e escreve. Os testes automáticos nunca devem correr contra o Supabase: usa sempre uma base local com `DB_NAME` próprio.
 
 ### 3. Arrancar a API
 
@@ -226,7 +248,7 @@ curl -s -X POST http://127.0.0.1:3000/sessions \
 
 | Componente | Onde configurar | Exemplo (dev) |
 | ---------- | --------------- | ------------- |
-| MySQL | `.env` → `DB_USER`, `DB_PASSWORD` | `root` / (definido localmente) |
+| MySQL ou Supabase | `.env` → `DB_*` | `root` / (definido localmente) |
 | JWT | `.env` → `JWT_SECRET`, `REFRESH_TOKEN_SECRET` | Segredos ≥ 32 caracteres |
 | Cloudinary | `.env` → `CLOUDINARY_*` | Necessário para upload de avatares |
 
@@ -243,7 +265,7 @@ Base: `http://127.0.0.1:3000`. Começa por **`GET /`**.
 | Índice | `GET /` |
 | Auth | `POST /sessions`, `GET/PATCH/DELETE /sessions/current` |
 | Utilizadores | `POST /users`, `GET/PATCH /users/me`, `PATCH .../me/password`, `PATCH .../me/avatar`, `GET .../me/impact` (só presenças confirmadas), `GET .../me/registrations` (histórico), admin em `GET/PATCH /users/:id` |
-| Campanhas | `GET/POST /campaigns` (filtro `beach` por id de praia) + inscrições, comentários, recolhas; `POST .../waste-collections` aceita `clientId` (UUID do envio): repetir o mesmo não volta a somar (tabela `envio_recolha`); `GET /campaigns/public-map` — `items` com campanha activa, `beaches` sem |
+| Campanhas | `GET/POST /campaigns` (filtro `beach` por id de praia) + inscrições, comentários, recolhas; `POST .../waste-collections` aceita `clientId` (UUID do envio): repetir o mesmo não volta a somar (tabela `envio_recolha`); quem tem inscrição confirmada pode criar registos entre o início e o fim da campanha (`links.recordWaste`), mas só quem a gere os edita ou elimina; `GET /campaigns/public-map` — `items` com campanha activa, `beaches` sem |
 | Catálogo | `/beaches`, `/waste-items`, `/waste-categories` |
 | Dashboard | `GET /dashboards/overview` (singleton; alias `GET /dashboards`) — organizador/admin; `GET /` → `links.dashboards` |
 
@@ -259,7 +281,7 @@ pnpm test
 
 Inclui `tests/integration/academic-contract.test.mjs` (índice com `links`, envelope de erro unificado).
 
-Testes que exigem MySQL: correr com base configurada e, se necessário, `pnpm run db:seed` antes dos testes de integração completos.
+Testes que exigem base de dados (passam em MySQL e em Postgres): correr com base configurada e, se necessário, `pnpm run db:seed` antes dos testes de integração completos.
 
 ```bash
 pnpm run test:integration

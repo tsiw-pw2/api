@@ -21,11 +21,12 @@ async function main() {
   if (process.env.NODE_ENV === "production" && process.env.SEED_ALLOW !== "1") {
     throw new Error("Recusado em NODE_ENV=production. Define SEED_ALLOW=1 se tiveres a certeza.")
   }
-  const { sequelize } = await import("../models/sequelize.js")
+  const { isPostgres, sequelize } = await import("../models/sequelize.js")
+  const plusDays = (column) => (isPostgres ? `${column} + make_interval(days => :days)` : `DATE_ADD(${column}, INTERVAL :days DAY)`)
   try {
     const target = addDays(new Date(), IN_PROGRESS_START_OFFSET)
     const [[row]] = await sequelize.query(
-      "SELECT DATEDIFF(:target, data_inicio) AS days FROM campanha WHERE id = :id",
+      `SELECT ${isPostgres ? "CAST(:target AS date) - data_inicio" : "DATEDIFF(:target, data_inicio)"} AS days FROM campanha WHERE id = :id`,
       { replacements: { target, id: IDS.campaigns.inProgress } }
     )
     if (!row) throw new Error("Campanhas de demonstração não encontradas. Corre primeiro pnpm run db:seed.")
@@ -40,8 +41,8 @@ async function main() {
     await sequelize.transaction(async (transaction) => {
       await sequelize.query(
         `UPDATE campanha
-         SET data_inicio = DATE_ADD(data_inicio, INTERVAL :days DAY),
-             data_fim = DATE_ADD(data_fim, INTERVAL :days DAY)
+         SET data_inicio = ${plusDays("data_inicio")},
+             data_fim = ${plusDays("data_fim")}
          WHERE id IN (:ids)`,
         { replacements, transaction }
       )
@@ -49,8 +50,8 @@ async function main() {
       for (const table of ["recolha_residuo", "comentario"]) {
         await sequelize.query(
           `UPDATE ${table}
-           SET created_at = DATE_ADD(created_at, INTERVAL :days DAY)
-           WHERE campanha_id IN (:ids) AND DATE_ADD(created_at, INTERVAL :days DAY) <= UTC_TIMESTAMP()`,
+           SET created_at = ${plusDays("created_at")}
+           WHERE campanha_id IN (:ids) AND ${plusDays("created_at")} <= ${isPostgres ? "now()" : "UTC_TIMESTAMP()"}`,
           { replacements, transaction }
         )
       }

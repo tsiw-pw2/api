@@ -8,6 +8,7 @@ import { notifyPasswordChanged, notifyWelcome } from "../services/email/transact
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
 import { campaignStatusKey, computeWasteImpactTotals, hasCampaignStarted, parsePhoneField, parseProfileBirthDateField, toIsoDateOnly, BCRYPT_ROUNDS } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, SESSIONS_BASE, USERS_BASE, USERS_ME_PATH, listResponse, parsePaginationQuery, userSubResourcePath, withCampaignResourceLinks, withEmbeddedCampaignLinks, withMeResourceLinks, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
+import { contains } from "../utils/search.utils.js"
 import { adminUserItemActions } from "../utils/hypermedia.permissions.js"
 import { deleteCloudinaryAvatar, isCloudinaryAvatarUrlForUser, isStoredCloudinaryAvatarUrl, uploadAvatarBuffer } from "../services/cloudinaryAvatar.service.js"
 import { deleteLocalAvatar, isCloudinaryConfigured, isLocalAvatarForUser, saveLocalAvatar } from "../services/localAvatar.service.js"
@@ -683,8 +684,7 @@ export const getAllUsers = async (req, res, next) => {
     }
     const q = typeof req.query?.q === "string" ? req.query.q.trim().slice(0, 100) : ""
     if (q) {
-      const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`
-      where[Op.or] = [{ name: { [Op.like]: like } }, { email: { [Op.like]: like } }]
+      where[Op.or] = [contains(User, "name", q), contains(User, "email", q)]
     }
     if (volunteerOnly) {
       // Filtrar apenas utilizadores com pelo menos uma inscrição em campanha.

@@ -10,7 +10,7 @@ PasswordReset.init(
     userId: { type: DataTypes.CHAR(36), primaryKey: true, allowNull: false, field: "utilizador_id" },
     // Só o HMAC do código é guardado; o código segue por email.
     codeHash: { type: DataTypes.CHAR(64), allowNull: false, field: "codigo_hash" },
-    attempts: { type: DataTypes.TINYINT.UNSIGNED, allowNull: false, defaultValue: 0, field: "tentativas" },
+    attempts: { type: DataTypes.SMALLINT.UNSIGNED, allowNull: false, defaultValue: 0, field: "tentativas" },
     expiresAt: { type: DataTypes.DATE, allowNull: false, field: "expira_em" },
     createdAt: { type: DataTypes.DATE, allowNull: false, field: "created_at" }
   },

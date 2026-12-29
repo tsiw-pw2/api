@@ -26,12 +26,12 @@ Registration.init(
       field: "utilizador_id"
     },
     role: {
-      type: DataTypes.TINYINT.UNSIGNED,
+      type: DataTypes.SMALLINT.UNSIGNED,
       allowNull: false,
       field: "funcao"
     },
     status: {
-      type: DataTypes.TINYINT.UNSIGNED,
+      type: DataTypes.SMALLINT.UNSIGNED,
       allowNull: false,
       field: "estado"
     },

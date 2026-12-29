@@ -13,7 +13,7 @@ OrganizerRequest.init(
     groupName: { type: DataTypes.STRING(150), allowNull: false, field: "grupo" },
     municipality: { type: DataTypes.STRING(128), allowNull: false, field: "concelho" },
     reason: { type: DataTypes.STRING(1000), allowNull: false, field: "motivo" },
-    status: { type: DataTypes.TINYINT.UNSIGNED, allowNull: false, defaultValue: 0, field: "estado" },
+    status: { type: DataTypes.SMALLINT.UNSIGNED, allowNull: false, defaultValue: 0, field: "estado" },
     decidedByUserId: { type: DataTypes.CHAR(36), allowNull: true, field: "decidido_por_id" },
     decidedAt: { type: DataTypes.DATE, allowNull: true, field: "decidido_em" },
     createdAt: { type: DataTypes.DATE, allowNull: false, field: "created_at" }

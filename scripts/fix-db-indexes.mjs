@@ -14,7 +14,11 @@ dotenv.config({ path: path.join(__dirname, "..", ".env") })
 const KEEP_INDEX = "uk_utilizador_email"
 
 async function main() {
-  const { sequelize } = await import("../models/sequelize.js")
+  const { isPostgres, sequelize } = await import("../models/sequelize.js")
+  if (isPostgres) {
+    console.log("Em Postgres este problema não existe: nada a fazer.")
+    return
+  }
 
   await sequelize.authenticate()
 

@@ -1,5 +1,6 @@
 import { Op } from "sequelize"
-import { Campaign, CampaignBeach, Registration, User } from "../models/db.config.js"
+import { Beach, Campaign, CampaignBeach, Registration, User, Waste } from "../models/db.config.js"
+import { contains } from "./search.utils.js"
 import { createError, isUuidParam, notFoundError, validationError } from "./error.utils.js"
 
 // --- Distritos: códigos estáveis na API vs. rótulos guardados em localizacao_praia ---
@@ -71,11 +72,6 @@ export function campaignStatusKey(dbStatus) {
 
 const ALLOWED_SCOPES = new Set(["all", "mine", "organizing", "participating"])
 const ALLOWED_WASTE_UNITS = new Set(["peso", "unit"])
-
-// Escapa caracteres especiais de padrões SQL LIKE (% e _).
-export function escapeLikePattern(raw) {
-  return raw.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
-}
 
 // Valida e devolve parâmetro de data ISO (AAAA-MM-DD) ou null.
 function parseIsoDateParam(raw) {
@@ -189,7 +185,7 @@ export async function buildCampaignListWhere(filters, userId) {
       raw: true
     })
     // Em Op.and para não chocar com o filtro por id dos âmbitos «participating» e «mine».
-    where[Op.and] = [{ id: { [Op.in]: links.map((link) => link.campaignId) } }]
+    where[Op.and] = [...(where[Op.and] ?? []), { id: { [Op.in]: links.map((link) => link.campaignId) } }]
   }
 
   if (filters.fromDate || filters.toDate) {
@@ -199,7 +195,7 @@ export async function buildCampaignListWhere(filters, userId) {
   }
 
   if (filters.searchQuery) {
-    where.title = { [Op.like]: `%${escapeLikePattern(filters.searchQuery)}%` }
+    where[Op.and] = [...(where[Op.and] ?? []), contains(Campaign, "title", filters.searchQuery)]
   }
 
   if (filters.scope === "all" || !userId) {
@@ -322,7 +318,7 @@ export function buildWasteListWhere(filters) {
   const where = { deletedAt: null }
 
   if (filters.searchQuery) {
-    where.name = { [Op.like]: `%${escapeLikePattern(filters.searchQuery)}%` }
+    where[Op.and] = [contains(Waste, "name", filters.searchQuery)]
   }
 
   if (filters.categoryIds != null) {
@@ -366,8 +362,7 @@ export function buildBeachListWhere(filters, municipalityLocationIds = []) {
   const where = {}
 
   if (filters.searchQuery) {
-    const pattern = `%${escapeLikePattern(filters.searchQuery)}%`
-    const or = [{ name: { [Op.like]: pattern } }]
+    const or = [contains(Beach, "name", filters.searchQuery)]
     if (municipalityLocationIds.length > 0) {
       or.push({ beachLocationId: { [Op.in]: municipalityLocationIds } })
     }

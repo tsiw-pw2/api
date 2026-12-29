@@ -54,9 +54,10 @@ async function main() {
   if ((process.env.DB_NAME ?? "").trim().toLowerCase() === PROTECTED_DATABASE) {
     throw new Error(`Recusado: a base ${PROTECTED_DATABASE} é a original e não deve ser alterada.`)
   }
-  const { sequelize } = await import("../models/sequelize.js")
+  const { isPostgres, sequelize } = await import("../models/sequelize.js")
   try {
-    for (const { table, column, definition } of COLUMNS) {
+    // As bases Postgres nasceram depois destas colunas: o arranque da API cria-as já completas.
+    for (const { table, column, definition } of isPostgres ? [] : COLUMNS) {
       const [rows] = await sequelize.query(
         `SELECT 1 FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table AND COLUMN_NAME = :column`,

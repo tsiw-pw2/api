@@ -1,4 +1,5 @@
-import { Waste, WasteType } from "../models/db.config.js"
+import { Waste, WasteCollection, WasteType } from "../models/db.config.js"
+import { sameText } from "../utils/search.utils.js"
 import { conflictError, createError, passControllerError, missingFieldsValidationError, notFoundError, validationError, mapSequelizeError, collectMissingStringFields, isUuidParam } from "../utils/error.utils.js"
 import { buildWasteListWhere, parseWasteListFilters } from "../utils/domain.utils.js"
 import { WASTE_ITEMS_BASE, listResponse, parsePaginationQuery, withResourceLinks } from "../utils/response.utils.js"
@@ -259,7 +260,7 @@ export async function updateWasteItem(id, body) {
 
   if (patch.name !== undefined && patch.name !== row.name) {
     const taken = await Waste.findOne({
-      where: { name: patch.name },
+      where: sameText(Waste, "name", patch.name),
       paranoid: true,
       attributes: ["id"]
     })
@@ -454,7 +455,7 @@ export const updateWasteItemHandler = async (req, res, next) => {
       return next(notFoundError("waste item", id))
     }
     // Verificar unicidade do nome entre itens activos.
-    const taken = await Waste.findOne({ where: { name }, paranoid: true, attributes: ["id"] })
+    const taken = await Waste.findOne({ where: sameText(Waste, "name", name), paranoid: true, attributes: ["id"] })
     if (taken && taken.id !== row.id) {
       return next(conflictError({ waste: DUPLICATE_WASTE_NAME_PT }))
     }
