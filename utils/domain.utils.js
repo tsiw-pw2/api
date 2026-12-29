@@ -32,7 +32,7 @@ export const DISTRICT_CODE_TO_LABEL = {
 
 // Devolve o nome do distrito a partir do código estável.
 export function districtLabelFromCode(code) {
-  return DISTRICT_CODE_TO_LABEL[code] ?? null
+  return isValidDistrictCode(code) ? DISTRICT_CODE_TO_LABEL[code] : null
 }
 
 // Devolve o código do distrito a partir do nome (comparação case-insensitive).
@@ -46,13 +46,20 @@ export function districtCodeFromLabel(label) {
 
 // Verificar se o código de distrito existe no mapa de distritos.
 export function isValidDistrictCode(code) {
-  return DISTRICT_CODE_TO_LABEL[code] !== undefined
+  return Object.hasOwn(DISTRICT_CODE_TO_LABEL, code)
 }
 
 // --- Filtros de listagem: análise da consulta e construção de cláusulas WHERE ---
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_SEARCH_LENGTH = 100
+
+// AAAA-MM-DD de um dia que existe (2027-02-31 tem o formato certo, mas não existe).
+export function isRealIsoDate(text) {
+  if (!ISO_DATE.test(text)) return false
+  const date = new Date(`${text}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text)
+}
 
 // Mapear estados UI da campanha para valores tinyint da BD.
 const STATUS_UI_TO_DB = {
@@ -76,7 +83,7 @@ const ALLOWED_WASTE_UNITS = new Set(["peso", "unit"])
 // Valida e devolve parâmetro de data ISO (AAAA-MM-DD) ou null.
 function parseIsoDateParam(raw) {
   if (raw == null || raw === "") return null
-  if (typeof raw !== "string" || !ISO_DATE.test(raw.trim())) {
+  if (typeof raw !== "string" || !isRealIsoDate(raw.trim())) {
     throw validationError(["Invalid request"])
   }
   return raw.trim()
@@ -93,7 +100,7 @@ function parseStatusList(raw) {
   if (items.length === 0) return null
   const statusDbList = []
   for (const item of items) {
-    if (typeof item !== "string" || !(item in STATUS_UI_TO_DB)) {
+    if (typeof item !== "string" || !Object.hasOwn(STATUS_UI_TO_DB, item)) {
       throw validationError(["Invalid request"])
     }
     const db = STATUS_UI_TO_DB[item]

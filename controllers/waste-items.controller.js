@@ -7,6 +7,7 @@ import { loadActorContext, wasteItemActions, wasteItemCollectionCreateAllowed } 
 
 // Limites e mensagens alinhados com colunas da BD e contrato REST (textos de erro da API em inglês).
 const DUPLICATE_WASTE_NAME_PT = "Já existe um resíduo com este nome."
+const WASTE_IN_USE_PT = "Este resíduo já foi usado em recolhas e não pode ser eliminado."
 const MAX_WASTE_NAME_LENGTH = 255
 // Unidades permitidas na BD (coluna unidade em residuo); a API aceita alias "kg" → "peso".
 const ALLOWED_UNITS = new Set(["peso", "unit"])
@@ -208,24 +209,25 @@ export async function createWasteItem(body) {
 
     // Verificar duplicados antes do INSERT; a unicidade na BD é a segunda linha de defesa.
     const existing = await Waste.findOne({
-    where: { name },
-    paranoid: true,
-    attributes: ["id"]
+    where: sameText(Waste, "name", name),
+    paranoid: false,
+    attributes: ["id", "deletedAt"]
   })
-  if (existing) {
+  if (existing && !existing.deletedAt) {
     throw createError(409, DUPLICATE_WASTE_NAME_PT)
   }
 
   const now = new Date()
   try {
-    const row = await Waste.create({
-      wasteTypeId: categoryId,
-      name,
-      unit,
-      averageWeightGrams: averageWeightGrams ?? null,
-      createdAt: now,
-      updatedAt: now
-    })
+    const values = { wasteTypeId: categoryId, name, unit, averageWeightGrams: averageWeightGrams ?? null, updatedAt: now }
+    let row
+    if (existing) {
+      // O nome é único mesmo entre os eliminados: criar outra vez recupera o que existia, com os dados novos.
+      await existing.restore()
+      row = await existing.update(values)
+    } else {
+      row = await Waste.create({ ...values, createdAt: now })
+    }
     const full = await findWasteForList(row.id)
     if (!full) {
       throw notFoundError("WasteItem", row.id)
@@ -303,7 +305,11 @@ export async function updateWasteItem(id, body) {
 }
 
 async function deleteWasteItemById(id) {
-  // eliminação lógica; RESTRICT em recolha_residuo impede eliminação se houver histórico.
+  // A eliminação é lógica, por isso a chave estrangeira não protege o histórico: sem esta verificação,
+  // as limpezas que usaram o resíduo perdiam o peso estimado e o tipo.
+  if ((await WasteCollection.count({ where: { wasteId: id } })) > 0) {
+    throw conflictError(WASTE_IN_USE_PT)
+  }
   const removed = await Waste.destroy({ where: { id } })
   if (removed === 0) {
     throw notFoundError("WasteItem", id)

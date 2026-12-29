@@ -16,12 +16,13 @@ export const DASHBOARD_OVERVIEW_PATH = `${DASHBOARD_BASE}/overview`
 const DEFAULT_PAGE = 1
 const DEFAULT_PAGE_SIZE = 10
 const MAX_PAGE_SIZE = 100
+const MAX_PAGE = 1_000_000_000
 const DEFAULT_UPDATE_METHOD = "PATCH"
 
 // Converter string de query num inteiro não negativo
 function parsePositiveInt(raw) {
   const n = typeof raw === "string" ? Number(raw) : Number.NaN
-  return Number.isFinite(n) && n >= 0 ? n : Number.NaN
+  return Number.isSafeInteger(n) && n >= 0 ? n : Number.NaN
 }
 
 // Interpretar limit/offset ou page/pageSize da query
@@ -37,8 +38,8 @@ export function parsePaginationQuery(query) {
     const pageSizeRaw = query?.pageSize ?? query?.limit
     let page = typeof pageRaw === "string" ? Number(pageRaw) : Number.NaN
     let pageSize = typeof pageSizeRaw === "string" ? Number(pageSizeRaw) : Number.NaN
-    if (!Number.isFinite(page) || page < 1) page = DEFAULT_PAGE
-    if (!Number.isFinite(pageSize) || pageSize < 1) pageSize = DEFAULT_PAGE_SIZE
+    if (!Number.isInteger(page) || page < 1 || page > MAX_PAGE) page = DEFAULT_PAGE
+    if (!Number.isInteger(pageSize) || pageSize < 1) pageSize = DEFAULT_PAGE_SIZE
     if (pageSize > MAX_PAGE_SIZE) pageSize = MAX_PAGE_SIZE
     limit = pageSize
     offset = (page - 1) * pageSize

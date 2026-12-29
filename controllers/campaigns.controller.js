@@ -1,7 +1,7 @@
 import { Op } from "sequelize"
 import { sequelize, Beach, BeachLocation, Campaign, CampaignBeach, Comment, Registration, User, Waste, WasteCollection, WasteType } from "../models/db.config.js"
 import { createError, passControllerError, missingFieldsValidationError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { assertCampaignEndOnOrAfterStart, buildCampaignListWhere, countOccupiedVacancies, computeWasteImpactTotals, districtCodeFromLabel, hasCampaignStarted, isValidDistrictCode, parseCampaignListFilters } from "../utils/domain.utils.js"
+import { assertCampaignEndOnOrAfterStart, buildCampaignListWhere, countOccupiedVacancies, computeWasteImpactTotals, districtCodeFromLabel, hasCampaignStarted, isRealIsoDate, isValidDistrictCode, parseCampaignListFilters } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withCampaignResourceLinksForActor, withRegistrationResourceLinks, withResourceLinks } from "../utils/response.utils.js"
 import { campaignCollectionCreateAllowed, campaignItemActions, loadActorContext, evaluateRegistrationCollectionCreate, viewerRegistrationActions } from "../utils/hypermedia.permissions.js"
 
@@ -11,7 +11,7 @@ import { campaignCollectionCreateAllowed, campaignItemActions, loadActorContext,
 function parseFlexibleDate(raw) {
   const s = raw.trim()
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    return s
+    return isRealIsoDate(s) ? s : null
   }
   const m = /^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{4})$/.exec(s)
   if (!m) return null
@@ -108,7 +108,7 @@ function parseOptionalCampaignFields(body, meetingTime, sameDay) {
   }
   if (body.endTime !== undefined) {
     const time = body.endTime === null || body.endTime === "" ? null : formatMeetingTimeForDb(String(body.endTime))
-    if (time !== null && !/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time)) throw validationError({ endTime: ["Invalid end time"] })
+    if (time !== null && !DAY_TIME.test(time)) throw validationError({ endTime: ["Invalid end time"] })
     if (time !== null && sameDay && time <= meetingTime) throw validationError({ endTime: ["End time must be after the start"] })
     values.endTime = time
   }
@@ -141,6 +141,15 @@ function parseVacancies(raw) {
     throw validationError({ vacancies: ["Invalid vacancies"] })
   }
   return value
+}
+
+const DAY_TIME = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
+
+// Texto do pedido sem espaços à volta; o que não for texto é recusado em vez de rebentar.
+function trimmed(value) {
+  if (value == null) return undefined
+  if (typeof value !== "string") throw validationError(["Invalid request"])
+  return value.trim()
 }
 
 // Normalizar a hora de encontro para guardar na base de dados (HH:MM → HH:MM:SS).
@@ -244,12 +253,11 @@ function parseCreateCampaignBeachIds(body) {
 
 // Criar uma campanha e ligá-la às praias do distrito indicado (transacção campanha + campanha_praia).
 export async function createCampaign(actorUserId, body) {
-  const title = body.title?.trim()
-  const meetingTimeRaw = body.meetingTime
-  const startRaw = body.startDate?.trim()
-  const endRaw = body.endDate?.trim()
-  const statusUi = body.status?.trim()
-  const information = body.information?.trim() ?? ""
+  const title = trimmed(body.title)
+  const startRaw = trimmed(body.startDate)
+  const endRaw = trimmed(body.endDate)
+  const statusUi = trimmed(body.status)
+  const information = trimmed(body.information) ?? ""
   const districtRaw = typeof body.district === "string" ? body.district.trim() : ""
 
   if (!title || !startRaw || !statusUi || !districtRaw) {
@@ -269,8 +277,8 @@ export async function createCampaign(actorUserId, body) {
     throw validationError(["Invalid request"])
   }
 
-  const meetingTime = formatMeetingTimeForDb(meetingTimeRaw)
-  if (!meetingTime) {
+  const meetingTime = formatMeetingTimeForDb(trimmed(body.meetingTime))
+  if (!DAY_TIME.test(meetingTime ?? "")) {
     throw validationError(["Invalid request"])
   }
 
@@ -289,7 +297,7 @@ export async function createCampaign(actorUserId, body) {
 
   assertCampaignEndOnOrAfterStart(startDate, endDate)
 
-  const statusDb = STATUS_UI_TO_DB[statusUi]
+  const statusDb = Object.hasOwn(STATUS_UI_TO_DB, statusUi) ? STATUS_UI_TO_DB[statusUi] : undefined
   if (statusDb === undefined) {
     throw validationError(["Invalid request"])
   }
@@ -383,12 +391,11 @@ export async function updateCampaign(actorUserId, campaignId, body) {
 
   await assertCanManageCampaign(actorUserId, campaign)
 
-  const title = body.title?.trim()
-  const meetingTimeRaw = body.meetingTime
-  const startRaw = body.startDate?.trim()
-  const endRaw = body.endDate?.trim()
-  const statusUi = body.status?.trim()
-  const information = body.information?.trim() ?? ""
+  const title = trimmed(body.title)
+  const startRaw = trimmed(body.startDate)
+  const endRaw = trimmed(body.endDate)
+  const statusUi = trimmed(body.status)
+  const information = trimmed(body.information) ?? ""
 
   if (!title || !startRaw || !statusUi) {
     throw validationError(["Invalid request"])
@@ -398,8 +405,8 @@ export async function updateCampaign(actorUserId, campaignId, body) {
     throw validationError(["Invalid request"])
   }
 
-  const meetingTime = formatMeetingTimeForDb(meetingTimeRaw)
-  if (!meetingTime) {
+  const meetingTime = formatMeetingTimeForDb(trimmed(body.meetingTime))
+  if (!DAY_TIME.test(meetingTime ?? "")) {
     throw validationError(["Invalid request"])
   }
 
@@ -418,7 +425,7 @@ export async function updateCampaign(actorUserId, campaignId, body) {
 
   assertCampaignEndOnOrAfterStart(startDate, endDate)
 
-  const statusDb = STATUS_UI_TO_DB[statusUi]
+  const statusDb = Object.hasOwn(STATUS_UI_TO_DB, statusUi) ? STATUS_UI_TO_DB[statusUi] : undefined
   if (statusDb === undefined) {
     throw validationError(["Invalid request"])
   }
@@ -429,6 +436,15 @@ export async function updateCampaign(actorUserId, campaignId, body) {
   await sequelize.transaction(async (transaction) => {
     // Mesmo bloqueio das inscrições: ninguém entra enquanto o limite muda.
     await campaign.reload({ transaction, lock: transaction.LOCK.UPDATE, include: [] })
+
+    // Depois de concluída, a limpeza não reabre: as pessoas já viram o resultado. O resto pode ser acertado.
+    if (campaign.status === STATUS_UI_TO_DB.concluida && statusDb !== STATUS_UI_TO_DB.concluida) {
+      throw createError({
+        status: 409,
+        description: "Esta limpeza já foi concluída e não pode mudar de estado.",
+        errors: { code: ["campaign_completed"] }
+      })
+    }
 
     if (vacancies !== undefined && vacancies !== campaign.vacancies) {
       const occupied = await countOccupiedVacancies(campaign.id, transaction)
