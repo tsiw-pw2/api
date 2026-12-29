@@ -118,7 +118,8 @@ export const REGISTRATION_ENROLL_BLOCK_REASONS = {
   CAMPAIGN_FULL: "campaign_full",
   BLOCKED: "blocked",
   ALREADY_ENROLLED: "already_enrolled",
-  PROFILE_INCOMPLETE: "profile_incomplete"
+  PROFILE_INCOMPLETE: "profile_incomplete",
+  UNDER_AGE: "under_age"
 }
 
 const ENROLL_BLOCK_MESSAGES = {
@@ -134,7 +135,9 @@ const ENROLL_BLOCK_MESSAGES = {
   [REGISTRATION_ENROLL_BLOCK_REASONS.ALREADY_ENROLLED]:
     "Já tens uma inscrição nesta campanha.",
   [REGISTRATION_ENROLL_BLOCK_REASONS.PROFILE_INCOMPLETE]:
-    "Indica a data de nascimento no perfil para te inscreveres numa campanha."
+    "Indica a data de nascimento no perfil para te inscreveres numa campanha.",
+  [REGISTRATION_ENROLL_BLOCK_REASONS.UNDER_AGE]:
+    "Precisas de ter pelo menos 16 anos para te inscreveres."
 }
 
 // Avaliar se o utilizador autenticado pode auto-inscrever-se e devolve o motivo de bloqueio.
@@ -175,7 +178,8 @@ export async function evaluateRegistrationCollectionCreate(actor, campaignId) {
 
   const user = await User.findByPk(actor.actorId, { attributes: ["birthDate"] })
   if (!isEligibleForCampaignEnrollment(user?.birthDate)) {
-    return { allowed: false, reason: REGISTRATION_ENROLL_BLOCK_REASONS.PROFILE_INCOMPLETE }
+    const { UNDER_AGE, PROFILE_INCOMPLETE } = REGISTRATION_ENROLL_BLOCK_REASONS
+    return { allowed: false, reason: user?.birthDate ? UNDER_AGE : PROFILE_INCOMPLETE }
   }
 
   return { allowed: true, reason: null }

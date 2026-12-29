@@ -183,7 +183,7 @@ const SCENARIOS = [
   },
   {
     title: "Primavera em Mindelo", start: 80, time: "10:00", endTime: "13:00", status: 0, others: 0,
-    district: "porto", beaches: [beachId(31)], meeting: "Reserva Ornitológica", description: "Planeada: só quem organiza a vê."
+    district: "porto", beaches: [beachId(31)], meeting: "Reserva Ornitológica", description: "Ainda estamos a acertar os pormenores, mas já te podes inscrever."
   },
   {
     title: "Limpeza em Angeiras", start: 3, time: "09:30", endTime: "12:30", status: 5, others: 12, people: { cancelada: enrolled },

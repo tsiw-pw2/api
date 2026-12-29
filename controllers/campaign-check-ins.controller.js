@@ -28,7 +28,7 @@ export const createCheckIn = async (req, res, next) => {
     if (registration.attendance === true) return res.json({ attendance: true })
     // Se quem organiza marcou a falta, só essa pessoa a pode mudar.
     if (registration.attendance === false) throw refuse("marked_absent", "Fala com quem organiza para confirmar a tua presença.")
-    if (![1, 2, 3].includes(campaign.status) || !isWithinCheckInHours(campaign)) {
+    if (![0, 1, 2, 3].includes(campaign.status) || !isWithinCheckInHours(campaign)) {
       throw refuse("outside_hours", "Só podes confirmar a presença à hora da limpeza.")
     }
     if (accuracy > MAX_ACCURACY_METERS) throw refuse("low_accuracy", "O sinal de localização está fraco. Tenta outra vez ou mostra o QR.")

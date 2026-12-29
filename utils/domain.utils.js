@@ -491,9 +491,9 @@ export function parsePhoneField(raw) {
   return digits
 }
 
-// Indica se a campanha aceita auto-inscrição (só aberta a inscrições).
+// Indica se a campanha aceita auto-inscrição (planeada ou aberta a inscrições).
 export function isCampaignOpenForSelfEnrollment(dbStatus) {
-  return Number(dbStatus) === 1
+  return [0, 1].includes(Number(dbStatus))
 }
 
 // As horas das campanhas são hora de Portugal continental, seja qual for o fuso do servidor.
@@ -547,12 +547,6 @@ export function isEligibleForCampaignEnrollment(birthDate) {
   const iso = toIsoDateOnly(birthDate)
   // Idade mínima 16 anos (MIN_CAMPAIGN_PARTICIPANT_AGE) para auto-inscrição.
   return Boolean(iso && userMeetsMinimumAge(iso))
-}
-
-export function assertEligibleForCampaignEnrollment(birthDate) {
-  if (!isEligibleForCampaignEnrollment(birthDate)) {
-    throw validationError(["Invalid request"])
-  }
 }
 
 // --- Métricas de impacto: peso real, estimado e agregação por tipo de resíduo ---

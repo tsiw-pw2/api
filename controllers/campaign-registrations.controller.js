@@ -1,6 +1,6 @@
 import { sequelize, Campaign, Registration, User } from "../models/db.config.js"
 import { createError, passControllerError, notFoundError, validationError, isUuidParam } from "../utils/error.utils.js"
-import { assertEligibleForCampaignEnrollment, countOccupiedVacancies, hasCampaignStarted, isCampaignFull, isCampaignOpenForSelfEnrollment } from "../utils/domain.utils.js"
+import { countOccupiedVacancies, hasCampaignStarted, isCampaignFull, isCampaignOpenForSelfEnrollment, isEligibleForCampaignEnrollment } from "../utils/domain.utils.js"
 import { CAMPAIGNS_BASE, paginatedList, parsePaginationQuery, withRegistrationResourceLinks } from "../utils/response.utils.js"
 import { evaluateRegistrationCollectionCreate, loadActorContext, REGISTRATION_ENROLL_BLOCK_REASONS, registrationEnrollForbiddenError, registrationItemActions } from "../utils/hypermedia.permissions.js"
 import { dispatchRegistrationCancelledEmail, dispatchRegistrationEmails } from "../services/email/transactional.js"
@@ -125,7 +125,7 @@ export async function createSelfRegistration(campaignId, userId) {
   const registrationId = await sequelize.transaction(async (transaction) => {
     const campaign = await lockCampaign(campaignId, transaction)
 
-    // Campanha tem de estar em aberta_inscricoes (estado na BD = 1) e ainda não ter começado.
+    // Campanha tem de estar planeada ou aberta a inscrições (0 ou 1 na BD) e ainda não ter começado.
     if (!isCampaignOpenForSelfEnrollment(campaign.status)) {
       throw registrationEnrollForbiddenError(REGISTRATION_ENROLL_BLOCK_REASONS.CAMPAIGN_CLOSED)
     }
@@ -142,7 +142,10 @@ export async function createSelfRegistration(campaignId, userId) {
     }
 
     // Idade mínima 16 anos para auto-inscrição.
-    assertEligibleForCampaignEnrollment(user.birthDate)
+    if (!isEligibleForCampaignEnrollment(user.birthDate)) {
+      const { UNDER_AGE, PROFILE_INCOMPLETE } = REGISTRATION_ENROLL_BLOCK_REASONS
+      throw registrationEnrollForbiddenError(user.birthDate ? UNDER_AGE : PROFILE_INCOMPLETE)
+    }
 
     // Incluir registos eliminados logicamente para permitir reactivar inscrição cancelada.
     const existing = await Registration.findOne({
@@ -180,10 +183,15 @@ export async function createSelfRegistration(campaignId, userId) {
   return loadRegistrationDto(registrationId)
 }
 
+// Number(null) e Number("") dão 0, que é um valor válido: só aceitar números ou texto com algarismos.
+function parseCode(raw) {
+  return typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "") ? Number(raw) : Number.NaN
+}
+
 // Aplicar papel, estado e presença pedidos por quem gere a campanha.
 async function applyManagerChanges(registration, campaign, body, transaction) {
   if (body.role !== undefined) {
-    const r = Number(body.role)
+    const r = parseCode(body.role)
     if (r !== 0 && r !== 1) {
       throw validationError(["Invalid request"])
     }
@@ -191,7 +199,7 @@ async function applyManagerChanges(registration, campaign, body, transaction) {
   }
 
   if (body.status !== undefined) {
-    const s = Number(body.status)
+    const s = parseCode(body.status)
     if (s !== 0 && s !== 1 && s !== 2) {
       throw validationError(["Invalid request"])
     }
@@ -205,6 +213,14 @@ async function applyManagerChanges(registration, campaign, body, transaction) {
   if (body.attendance !== undefined) {
     if (body.attendance !== null && typeof body.attendance !== "boolean") {
       throw validationError(["Invalid request"])
+    }
+    // Uma inscrição cancelada não conta para a limpeza: marcar a presença só parecia ter resultado.
+    if (body.attendance === true && registration.status === 2) {
+      throw createError({
+        status: 409,
+        description: "Esta inscrição foi cancelada.",
+        errors: { code: ["registration_cancelled"] }
+      })
     }
     registration.attendance = body.attendance
   }
@@ -241,6 +257,14 @@ export async function updateRegistration(registrationId, requesterId, body) {
         // Voluntário só pode cancelar a própria inscrição (estado=2).
         if (registration.userId !== requesterId || Number(body?.status) !== 2) {
           throw createError(403, "Forbidden")
+        }
+        // Cancelar uma limpeza já concluída apagava-a do impacto da pessoa.
+        if (campaign.status === 4) {
+          throw createError({
+            status: 409,
+            description: "Esta limpeza já foi concluída. Já não podes cancelar a inscrição.",
+            errors: { code: ["campaign_completed"] }
+          })
         }
         registration.status = 2
       }
