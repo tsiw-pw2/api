@@ -21,10 +21,13 @@ function clientIpKey(req) {
   return ipKeyGenerator(req.ip ?? "unknown")
 }
 
+// Os testes de percursos fazem num minuto os pedidos de uma tarde inteira. Em produção não tem efeito.
+const TEST_FACTOR = process.env.NODE_ENV === "test" ? Number(process.env.RATE_LIMIT_TEST_FACTOR) || 1 : 1
+
 export function createRateLimiter({ windowMs, max, keyGenerator }) {
   return rateLimit({
     windowMs,
-    max,
+    max: max * TEST_FACTOR,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: keyGenerator ?? clientIpKey,

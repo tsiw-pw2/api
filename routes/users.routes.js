@@ -1,5 +1,4 @@
 import express from "express"
-import rateLimit from "express-rate-limit"
 import {
   createUser,
   deleteMe,
@@ -17,6 +16,7 @@ import {
   prepareAvatarUpload
 } from "../controllers/users.controller.js"
 import { imageUpload } from "../utils/image-upload.js"
+import { createRateLimiter } from "../utils/rate-limit.js"
 import { verifyToken, requireRole } from "../middlewares/auth.middlewares.js"
 
 const router = express.Router()
@@ -25,18 +25,14 @@ const router = express.Router()
 // Rate limit: registo (POST /) e alteração de palavra-passe (10 / 15 min).
 // Admin: GET/PATCH /:id e sub-recursos registrations/organized-campaigns com requireRole.
 
-const registrationLimiter = rateLimit({
+const registrationLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false
+  max: 10
 })
 
-const passwordChangeLimiter = rateLimit({
+const passwordChangeLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false
+  max: 10
 })
 
 router.post("/", registrationLimiter, createUser)
